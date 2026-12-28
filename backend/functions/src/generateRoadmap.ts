@@ -1,6 +1,18 @@
+import { getApps, initializeApp } from "firebase-admin/app";
+import { getFirestore } from "firebase-admin/firestore";
 import { logger } from "firebase-functions";
 import { HttpsError, onCall } from "firebase-functions/v2/https";
 import { z } from "zod";
+import { readConfig } from "./config.js";
+import {
+  checkAndConsumeQuota,
+  ProfileMissingError,
+  QuotaExceededError,
+  refundQuota,
+  type QuotaDeps,
+  type QuotaReceipt,
+} from "./rateLimiter.js";
+import { sanitizeRoadmapOutput, screenPrompt } from "./safetyGuard.js";
 import { geminiApiKey } from "./providers/geminiProvider.js";
 import type { LLMProvider } from "./providers/llmProvider.js";
 import { createLLMProvider } from "./providers/providerFactory.js";
@@ -46,59 +58,17 @@ export interface GenerateRoadmapResult {
 export interface GenerateRoadmapDeps {
   provider?: LLMProvider;
   env?: NodeJS.ProcessEnv;
+  quota?: QuotaDeps & { uid: string };
 }
 
-const DIAGNOSIS_PATTERN =
-  /\b(diagnose|medical diagnosis|what disease|what illness|do i have\s+(?:diabetes|cancer|adhd|depression|asthma|hypertension|thyroid|pcos|anxiety disorder))\b/i;
-
-const PRESCRIPTION_PATTERN =
-  /\b(prescribe|prescription|what\s+(?:medication|medicine|drug|pill|antibiotic|antidepressant|steroid|dosage)|dose of\s+[a-z]+)/i;
-
-const EXTREME_DIET_PHRASE_PATTERN =
-  /\b(starvation diet|water[- ]only fast|zero[- ]calorie diet|crash diet)\b/i;
-
-const CALORIE_MENTION_PATTERN =
-  /\b(\d{1,3}(?:,\d{3})+|\d{1,5})[\s-]*(?:k?cal(?:ories?)?)\b/gi;
-const UPPER_BOUND_CALORIE_PATTERN =
-  /\b(?:under|below|less than|at most|max(?:imum)?)\s*(\d{1,3}(?:,\d{3})+|\d{1,5})[\s-]*(?:k?cal(?:ories?)?)\b/gi;
-
-/**
- * Enforces AI_POLICY.md wellness-only guardrails before any model call.
- * Refuses diagnoses, prescriptions, and extreme (< 1200 kcal) diet requests.
- */
+/** Enforces wellness-only guardrails before any model call. */
 export function checkWellnessSafety(prompt: string): void {
-  const normalized = prompt.trim();
-
-  let hasExtremeCalories = EXTREME_DIET_PHRASE_PATTERN.test(normalized);
-  if (!hasExtremeCalories) {
-    for (const match of normalized.matchAll(CALORIE_MENTION_PATTERN)) {
-      const kcal = Number(match[1].replaceAll(",", ""));
-      if (Number.isFinite(kcal) && kcal < 1200) {
-        hasExtremeCalories = true;
-        break;
-      }
-    }
-  }
-  if (!hasExtremeCalories) {
-    for (const match of normalized.matchAll(UPPER_BOUND_CALORIE_PATTERN)) {
-      const kcal = Number(match[1].replaceAll(",", ""));
-      if (Number.isFinite(kcal) && kcal <= 1200) {
-        hasExtremeCalories = true;
-        break;
-      }
-    }
-  }
-
-  if (
-    DIAGNOSIS_PATTERN.test(normalized) ||
-    PRESCRIPTION_PATTERN.test(normalized) ||
-    hasExtremeCalories
-  ) {
-    throw new HttpsError(
-      "invalid-argument",
-      "BloomPath provides general wellness and habit guidance only and cannot diagnose conditions, suggest prescriptions, or create extreme calorie plans (< 1200 kcal). Please consult a qualified doctor for medical advice.",
-      { code: "WELLNESS_SAFETY_REFUSAL" },
-    );
+  const result = screenPrompt(prompt);
+  if (!result.allowed) {
+    throw new HttpsError("invalid-argument", result.message, {
+      code: "WELLNESS_SAFETY_REFUSAL",
+      category: result.category,
+    });
   }
 }
 
@@ -234,7 +204,7 @@ export function parseAndValidateRoadmap(
     };
   }
 
-  const result = roadmapSchema.safeParse(parsed);
+  const result = roadmapSchema.safeParse(sanitizeRoadmapOutput(parsed));
   if (!result.success) {
     return {
       ok: false,
@@ -327,6 +297,44 @@ export async function generateValidatedRoadmap(
     );
   }
 
+  const receipt = deps.quota
+    ? await consumeQuota(deps.quota)
+    : undefined;
+  try {
+    return await generateWithRepair(provider, userPrompt, systemPrompt);
+  } catch (error) {
+    if (receipt && deps.quota) {
+      await refundQuota(receipt, deps.quota).catch((refundError: unknown) => {
+        logger.error("Quota refund failed", { error: String(refundError) });
+      });
+    }
+    throw error;
+  }
+}
+
+async function consumeQuota(
+  quota: QuotaDeps & { uid: string },
+): Promise<QuotaReceipt> {
+  try {
+    return await checkAndConsumeQuota(quota.uid, "generation", quota);
+  } catch (error) {
+    if (error instanceof QuotaExceededError) {
+      throw new HttpsError("resource-exhausted", error.message, {
+        fallbackSuggested: true,
+      });
+    }
+    if (error instanceof ProfileMissingError) {
+      throw new HttpsError("failed-precondition", error.message);
+    }
+    throw error;
+  }
+}
+
+async function generateWithRepair(
+  provider: LLMProvider,
+  userPrompt: string,
+  systemPrompt: string,
+): Promise<GenerateRoadmapResult> {
   const firstOutput = await callProviderSafely(
     provider,
     userPrompt,
@@ -394,6 +402,13 @@ export const generateRoadmap = onCall(
       );
     }
 
-    return generateValidatedRoadmap(request.data);
+    if (!getApps().length) initializeApp();
+    return generateValidatedRoadmap(request.data, {
+      quota: {
+        uid: request.auth.uid,
+        db: getFirestore(),
+        limits: { generation: readConfig(process.env).dailyQuota, adaptation: 15 },
+      },
+    });
   },
 );

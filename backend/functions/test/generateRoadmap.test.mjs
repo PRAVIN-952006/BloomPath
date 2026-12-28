@@ -432,3 +432,92 @@ test("OpenAICompatibleProvider sends chat completions JSON request cleanly", asy
     { role: "user", content: "Goal prompt" },
   ]);
 });
+
+function quotaFor(used) {
+  const docs = new Map([["users/u1", {
+    dailyGenerationsCount: used,
+    lastQuotaResetDate: "2026-12-28",
+  }]]);
+  let id = 0;
+  const tx = {
+    get: async (ref) => ({ data: () => docs.get(ref.path) }),
+    set: (ref, data) => docs.set(ref.path, data),
+    update: (ref, data) => docs.set(ref.path, { ...docs.get(ref.path), ...data }),
+  };
+  const db = {
+    collection: (name) => ({
+      doc: (docId = "log" + ++id) => ({ id: docId, path: name + "/" + docId }),
+    }),
+    runTransaction: (fn) => fn(tx),
+  };
+  return {
+    quota: {
+      uid: "u1",
+      db,
+      limits: { generation: 5, adaptation: 15 },
+      now: () => new Date("2026-12-28T10:00:00Z"),
+    },
+    used: () => docs.get("users/u1").dailyGenerationsCount,
+  };
+}
+
+function providerReturning(output) {
+  const provider = {
+    name: "fake",
+    calls: 0,
+    async generatePathway() {
+      provider.calls++;
+      if (output instanceof Error) throw output;
+      return output;
+    },
+  };
+  return provider;
+}
+
+const goal = { prompt: "Daily 10-minute outdoor walk" };
+
+test("quota: success consumes one slot", async () => {
+  const q = quotaFor(0);
+  const provider = providerReturning(JSON.stringify(makeValidRoadmap()));
+  await generateValidatedRoadmap(goal, { provider, quota: q.quota });
+  assert.equal(q.used(), 1);
+});
+
+test("quota: unsafe prompt uses no slot and no LLM call", async () => {
+  const q = quotaFor(0);
+  const provider = providerReturning("{}");
+  await assert.rejects(
+    generateValidatedRoadmap({ prompt: "Diagnose my rash" }, { provider, quota: q.quota }),
+  );
+  assert.equal(q.used(), 0);
+  assert.equal(provider.calls, 0);
+});
+
+test("quota: exhausted limit blocks the LLM call", async () => {
+  const q = quotaFor(5);
+  const provider = providerReturning("{}");
+  await assert.rejects(
+    generateValidatedRoadmap(goal, { provider, quota: q.quota }),
+    (error) => error.code === "resource-exhausted",
+  );
+  assert.equal(provider.calls, 0);
+});
+
+test("quota: slot is refunded on upstream or format failure", async () => {
+  for (const output of [new Error("HTTP 503"), "not json"]) {
+    const q = quotaFor(2);
+    await assert.rejects(
+      generateValidatedRoadmap(goal, { provider: providerReturning(output), quota: q.quota }),
+    );
+    assert.equal(q.used(), 2);
+  }
+});
+
+test("output is sanitized before it is returned", async () => {
+  const roadmap = makeValidRoadmap({ title: "<b>Calm</b> Evenings" });
+  roadmap.phases[0].tasks[0].durationMinutes = 500;
+  const provider = providerReturning(JSON.stringify(roadmap));
+  const result = await generateValidatedRoadmap(goal, { provider });
+  assert.equal(result.roadmap.title, "Calm Evenings");
+  assert.equal(result.roadmap.phases[0].tasks[0].durationMinutes, 180);
+});
