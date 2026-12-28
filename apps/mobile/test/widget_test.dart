@@ -46,7 +46,7 @@ void main() {
 
     await tester.tap(find.text('Explore'));
     await tester.pumpAndSettle();
-    expect(find.text('Tab state check-ins: 0'), findsOneWidget);
+    expect(find.text('Create Custom AI Pathway'), findsOneWidget);
 
     await tester.tap(find.text('Dashboard').last);
     await tester.pumpAndSettle();
