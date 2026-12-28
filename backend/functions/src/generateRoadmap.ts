@@ -276,7 +276,14 @@ export async function generateValidatedRoadmap(
   }
 
   const input = inputResult.data;
-  checkWellnessSafety(input.prompt);
+  // Every user-supplied string that reaches the model is screened.
+  for (const text of [
+    input.prompt,
+    ...Object.values(input.preferencesOverride ?? {}),
+    ...(input.completedPathwayTitles ?? []),
+  ]) {
+    if (typeof text === "string") checkWellnessSafety(text);
+  }
 
   const preferences = normalizePreferences(input.preferencesOverride);
   const systemPrompt = buildRoadmapSystemPrompt();

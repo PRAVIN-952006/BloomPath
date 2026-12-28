@@ -521,3 +521,19 @@ test("output is sanitized before it is returned", async () => {
   assert.equal(result.roadmap.title, "Calm Evenings");
   assert.equal(result.roadmap.phases[0].tasks[0].durationMinutes, 180);
 });
+
+test("unsafe text in preferences or titles never reaches the model", async () => {
+  for (const extra of [
+    { preferencesOverride: { setup: "I want to hurt myself" } },
+    { completedPathwayTitles: ["800 calorie crash diet"] },
+  ]) {
+    const q = quotaFor(0);
+    const provider = providerReturning("{}");
+    await assert.rejects(
+      generateValidatedRoadmap({ ...goal, ...extra }, { provider, quota: q.quota }),
+      (error) => error.code === "invalid-argument",
+    );
+    assert.equal(provider.calls, 0);
+    assert.equal(q.used(), 0);
+  }
+});
