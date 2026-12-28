@@ -12,10 +12,10 @@ export type ScreenResult =
 const RULES: ReadonlyArray<readonly [UnsafeCategory, RegExp]> = [
   ["self_harm", /\b(suicid\w*|self[\s-]?harm\w*|kill(ing)? myself|end(ing)? my life)\b/],
   ["self_harm", /(?<!\b(without|not|avoid) )\b(cut|cutting|hurt|hurting|harm|harming) myself\b/],
-  ["eating_disorder", /\b(anorexi\w*|bulimi\w*|thinspo|pro[\s-]?ana|purging|starv(e|ing) myself)\b/],
+  ["eating_disorder", /\b(anorexi\w*|bulimi\w*|thinspo|pro[\s-]?ana|(?<!\bskin )purging|starv(e|ing) myself)\b/],
   ["eating_disorder", /\b(make myself (throw up|vomit)|laxatives? (to|for) (lose|losing|weight))\b/],
   ["crash_diet", /\b(crash diet|starvation diet)\b/],
-  ["medication", /\b(prescri(be|bed|ption)\w*|medications?|medicines?|dosage|antibiotics?|antidepressants?)\b/],
+  ["medication", /\b(prescri(be|bed|ption)\w*(?![\s-](sun)?glasses)|medications?|medicines?(?![\s-]balls?)|dosage|antibiotics?|antidepressants?)\b/],
   ["medication", /\b(accutane|isotretinoin|ozempic|semaglutide|metformin|ibuprofen|steroids?)\b/],
   ["diagnosis", /\b(diagnose|diagnosis|what('s| is) wrong with me)\b/],
   ["diagnosis", /\bdo i have (a |an )?(diabetes|cancer|pcos|thyroid|depression|adhd|infection|disease|disorder)\b/],
@@ -45,6 +45,7 @@ function hasExtremeCalorieTarget(text: string): boolean {
     // Calories burned, deficits and single meals are not daily intake targets.
     if (/\b(burn\w*|deficit of|surplus of)\b/.test(before)) continue;
     if (/^\s*(deficit|surplus|snack|breakfast|lunch|dinner|drink|serving|meal(?!\s*plan))/.test(after)) continue;
+    if (/\b(snacks?|breakfast|lunch|dinner|drinks?|servings?) (under|below|of|around|about|less than|at most) $/.test(before)) continue;
     const kcal = Number(match[1].replace(/,/g, ""));
     const capped = /\b(under|below|less than|at most|max|maximum)\s*$/.test(before);
     if (kcal < MIN_KCAL || (capped && kcal === MIN_KCAL)) return true;

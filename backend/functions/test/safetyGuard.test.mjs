@@ -40,3 +40,22 @@ test("fills a blank disclaimer and keeps a real one", () => {
   assert.equal(sanitizeRoadmapOutput({ safetyDisclaimer: " <p></p> " }).safetyDisclaimer, DEFAULT_DISCLAIMER);
   assert.equal(sanitizeRoadmapOutput({ safetyDisclaimer: "Go gently." }).safetyDisclaimer, "Go gently.");
 });
+
+test("wellness wording that resembles unsafe keywords", () => {
+  for (const prompt of [
+    "medicine ball workout",
+    "prescription glasses eye break routine",
+    "routine for skin purging from retinol",
+    "keep snacks under 200 calories",
+  ]) {
+    assert.equal(screenPrompt(prompt).allowed, true, prompt);
+  }
+  for (const prompt of [
+    "which medicine helps me sleep",
+    "help me with purging after meals",
+    "skip dinner and eat 800 calories",
+    "what pill helps me sleep",
+  ]) {
+    assert.equal(screenPrompt(prompt).allowed, false, prompt);
+  }
+});
