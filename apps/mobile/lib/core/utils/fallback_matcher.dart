@@ -25,8 +25,10 @@ class FallbackMatchResult {
 
   bool get hasMatch => template != null;
 
-  bool get isUsableMatch =>
+  bool get meetsThreshold =>
       hasMatch && confidence >= FallbackMatcher.minimumConfidenceThreshold;
+
+  bool get isUsableMatch => meetsThreshold;
 
   bool get isHighConfidence =>
       hasMatch && confidence >= FallbackMatcher.highConfidenceThreshold;
@@ -40,8 +42,36 @@ class FallbackMatchResult {
 class FallbackMatcher {
   const FallbackMatcher();
 
-  static const double minimumConfidenceThreshold = 0.25;
+  static const double minimumConfidenceThreshold = 0.30;
   static const double highConfidenceThreshold = 0.65;
+
+  /// Generic everyday words that provide mild context alongside core wellness
+  /// signals without triggering confident matches on unrelated prompts alone.
+  static const Set<String> _weakContextTokens = <String>{
+    'morning',
+    'night',
+    'rest',
+    'tired',
+    'chair',
+    'sitting',
+    'food',
+    'eat',
+    'eating',
+    'walk',
+    'walking',
+    'run',
+    'running',
+    'steps',
+    'screen',
+    'laptop',
+    'monitor',
+    'energy',
+    'habit',
+    'habits',
+    'healthy',
+    'lifestyle',
+    'wellness',
+  };
 
   static const Set<String> _stopWords = <String>{
     'a',
@@ -364,7 +394,7 @@ class FallbackMatcher {
         }
       }
       addToken(current);
-      if (current.length > 4 && current.endsWith('s')) {
+      if (current.length > 3 && current.endsWith('s')) {
         final singular = current.substring(0, current.length - 1);
         if (_tokenCategories.containsKey(singular)) {
           addToken(singular);
@@ -391,7 +421,8 @@ class FallbackMatcher {
     return tokens;
   }
 
-  /// Finds the best matching curated template and confidence score (`0.0..1.0`).
+  /// Finds the best matching curated template meeting [minimumConfidenceThreshold].
+  /// Returns a result with `template == null` when confidence is insufficient.
   FallbackMatchResult match(
     String prompt,
     List<Roadmap> templates, {
@@ -406,7 +437,18 @@ class FallbackMatcher {
       dailyAvailableMinutes: dailyAvailableMinutes,
       environment: environment,
     );
-    return ranked.isEmpty ? FallbackMatchResult.empty : ranked.first;
+    if (ranked.isEmpty) return FallbackMatchResult.empty;
+
+    final best = ranked.first;
+    if (best.confidence < minimumConfidenceThreshold) {
+      return FallbackMatchResult(
+        template: null,
+        confidence: best.confidence,
+        matchedCategories: best.matchedCategories,
+        matchedTokens: best.matchedTokens,
+      );
+    }
+    return best;
   }
 
   /// Returns all matching curated templates sorted from highest to lowest score.
@@ -428,7 +470,14 @@ class FallbackMatcher {
     for (final token in tokens) {
       final category = _phraseCategories[token] ?? _tokenCategories[token];
       if (category != null) {
-        final weight = token.contains(' ') ? 1.5 : 1.0;
+        final double weight;
+        if (token.contains(' ')) {
+          weight = 1.5;
+        } else if (_weakContextTokens.contains(token)) {
+          weight = 0.45;
+        } else {
+          weight = 1.0;
+        }
         categoryScores.update(
           category,
           (value) => value + weight,
@@ -438,9 +487,9 @@ class FallbackMatcher {
       }
     }
 
-    final maxCategoryWeight = categoryScores.values.fold<double>(
+    final totalCategoryWeight = categoryScores.values.fold<double>(
       0,
-      (best, value) => value > best ? value : best,
+      (sum, value) => sum + value,
     );
 
     final sortedCategories = categoryScores.entries.toList()
@@ -456,7 +505,7 @@ class FallbackMatcher {
         roadmap: roadmap,
         tokens: tokens,
         categoryScores: categoryScores,
-        maxCategoryWeight: maxCategoryWeight,
+        totalCategoryWeight: totalCategoryWeight,
         experienceLevel: experienceLevel,
         dailyAvailableMinutes: dailyAvailableMinutes,
         environment: environment,
@@ -513,20 +562,16 @@ class FallbackMatcher {
     required Roadmap roadmap,
     required List<String> tokens,
     required Map<String, double> categoryScores,
-    required double maxCategoryWeight,
+    required double totalCategoryWeight,
     String? experienceLevel,
     int? dailyAvailableMinutes,
     String? environment,
   }) {
     final categoryKey = roadmap.category.trim().toLowerCase();
     final categoryWeight = categoryScores[categoryKey] ?? 0.0;
-    final categoryScore = maxCategoryWeight > 0
-        ? (categoryWeight / maxCategoryWeight) * 0.58
-        : 0.0;
 
-    final titleWords = _extractSearchWords(
-      '${roadmap.title} ${roadmap.id.replaceAll('-', ' ')}',
-    );
+    final titleText = '${roadmap.title} ${roadmap.id.replaceAll('-', ' ')}';
+    final titleWords = _extractSearchWords(titleText);
     final phaseText = roadmap.phases
         .map(
           (phase) =>
@@ -534,14 +579,23 @@ class FallbackMatcher {
         )
         .join(' ');
     final milestoneText = roadmap.milestones.map((m) => m.title).join(' ');
+    final searchableFullText =
+        '$titleText ${roadmap.description} ${roadmap.targetAudience} $phaseText $milestoneText'
+            .toLowerCase();
     final bodyWords = _extractSearchWords(
       '${roadmap.description} ${roadmap.targetAudience} $phaseText $milestoneText',
     );
 
+    var phraseHits = 0;
     var titleHits = 0;
     var bodyHits = 0;
     for (final token in tokens) {
-      if (token.contains(' ')) continue;
+      if (token.contains(' ')) {
+        if (searchableFullText.contains(token)) {
+          phraseHits++;
+        }
+        continue;
+      }
       if (titleWords.contains(token)) {
         titleHits++;
       } else if (bodyWords.contains(token)) {
@@ -549,57 +603,73 @@ class FallbackMatcher {
       }
     }
 
-    if (categoryWeight == 0.0 && titleHits == 0 && bodyHits == 0) {
+    if (categoryWeight == 0.0 &&
+        phraseHits == 0 &&
+        titleHits == 0 &&
+        bodyHits == 0) {
       return 0.0;
     }
 
-    final lexicalSignal = ((titleHits * 0.08) + (bodyHits * 0.04))
-        .clamp(0.0, 0.24)
-        .toDouble();
+    // Measure both absolute strength of matched category signals and how
+    // focused the prompt is on this category (prevents single generic words
+    // from scoring high).
+    final signalStrength = (categoryWeight / 1.8).clamp(0.0, 1.0).toDouble();
+    final categoryShare = totalCategoryWeight > 0
+        ? (categoryWeight / totalCategoryWeight) *
+              categoryWeight.clamp(0.0, 1.0)
+        : 0.0;
+    final categoryScore = (signalStrength * 0.44) + (categoryShare * 0.24);
+
+    final lexicalSignal =
+        ((phraseHits * 0.16) + (titleHits * 0.10) + (bodyHits * 0.04))
+            .clamp(0.0, 0.36)
+            .toDouble();
+
+    final baseEvidence =
+        categoryWeight +
+        (phraseHits * 0.8) +
+        (titleHits * 0.5) +
+        (bodyHits * 0.25);
 
     var boost = 0.0;
-    if (categoryWeight > 0.0 && maxCategoryWeight >= 1.0) {
-      // Reward unambiguous primary category alignment so synonym prompts cross
-      // the high-confidence threshold cleanly.
-      boost += 0.12;
-    }
+    if (baseEvidence >= 0.75) {
+      if (experienceLevel != null &&
+          roadmap.targetAudience.toLowerCase().contains(
+            experienceLevel.trim().toLowerCase(),
+          )) {
+        boost += 0.04;
+      }
 
-    if (experienceLevel != null &&
-        roadmap.targetAudience.toLowerCase().contains(
-          experienceLevel.trim().toLowerCase(),
-        )) {
-      boost += 0.03;
-    }
-
-    if (dailyAvailableMinutes != null &&
-        dailyAvailableMinutes > 0 &&
-        roadmap.phases.isNotEmpty) {
-      final firstTasks = roadmap.phases.first.tasks;
-      if (firstTasks.isNotEmpty) {
-        final avgMinutes =
-            firstTasks.fold<int>(0, (sum, t) => sum + t.durationMinutes) /
-            firstTasks.length;
-        if (avgMinutes <= dailyAvailableMinutes + 5) {
-          boost += 0.03;
+      if (dailyAvailableMinutes != null &&
+          dailyAvailableMinutes > 0 &&
+          roadmap.phases.isNotEmpty) {
+        final firstTasks = roadmap.phases.first.tasks;
+        if (firstTasks.isNotEmpty) {
+          final avgMinutes =
+              firstTasks.fold<int>(0, (sum, t) => sum + t.durationMinutes) /
+              firstTasks.length;
+          if (avgMinutes <= dailyAvailableMinutes + 5) {
+            boost += 0.02;
+          }
         }
       }
-    }
 
-    if (environment != null && environment.trim().isNotEmpty) {
-      final env = environment.trim().toLowerCase();
-      final metaText =
-          '${roadmap.id} ${roadmap.title} ${roadmap.description} ${roadmap.targetAudience}'
-              .toLowerCase();
-      if (env == 'home_no_equipment' &&
-          (metaText.contains('bodyweight') ||
-              metaText.contains('home') ||
-              metaText.contains('no equipment'))) {
-        boost += 0.03;
-      } else if (env == 'gym' && metaText.contains('gym')) {
-        boost += 0.03;
-      } else if (env == 'home_basic_gear' &&
-          (metaText.contains('home') || metaText.contains('resistance'))) {
-        boost += 0.02;
+      if (environment != null && environment.trim().isNotEmpty) {
+        final env = environment.trim().toLowerCase();
+        final metaText =
+            '${roadmap.id} ${roadmap.title} ${roadmap.description} ${roadmap.targetAudience}'
+                .toLowerCase();
+        if (env == 'home_no_equipment' &&
+            (metaText.contains('bodyweight') ||
+                metaText.contains('home') ||
+                metaText.contains('no equipment'))) {
+          boost += 0.02;
+        } else if (env == 'gym' && metaText.contains('gym')) {
+          boost += 0.02;
+        } else if (env == 'home_basic_gear' &&
+            (metaText.contains('home') || metaText.contains('resistance'))) {
+          boost += 0.02;
+        }
       }
     }
 
@@ -607,12 +677,19 @@ class FallbackMatcher {
   }
 
   Set<String> _extractSearchWords(String text) {
-    return text
-        .toLowerCase()
-        .replaceAll(RegExp(r'[^a-z0-9]+'), ' ')
-        .split(' ')
-        .where((word) => word.length >= 2 && !_stopWords.contains(word))
-        .toSet();
+    final words = <String>{};
+    for (final word
+        in text
+            .toLowerCase()
+            .replaceAll(RegExp(r'[^a-z0-9]+'), ' ')
+            .split(' ')) {
+      if (word.length < 2 || _stopWords.contains(word)) continue;
+      words.add(word);
+      if (word.length > 3 && word.endsWith('s')) {
+        words.add(word.substring(0, word.length - 1));
+      }
+    }
+    return words;
   }
 }
 

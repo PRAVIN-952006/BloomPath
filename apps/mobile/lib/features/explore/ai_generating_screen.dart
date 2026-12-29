@@ -235,7 +235,7 @@ bool isSafetyRefusalError(Object error) {
           text.contains("can't "));
 }
 
-enum _GenerationStatus { loading, ready, safetyRefusal, failed }
+enum _GenerationStatus { loading, ready, noMatch, safetyRefusal, failed }
 
 /// Calm breathing loader screen that calls [aiServiceProvider] and falls back
 /// gracefully to [FallbackMatcher] when offline, rate-limited, or unavailable.
@@ -409,9 +409,9 @@ class _AiGeneratingScreenState extends ConsumerState<AiGeneratingScreen>
 
       if (!preMatch.isUsableMatch) {
         setState(() {
-          _status = _GenerationStatus.failed;
+          _status = _GenerationStatus.noMatch;
           _noticeMessage =
-              'No reviewed template matched that goal closely. Try adding clearer wellness keywords (such as sleep, skincare, posture, or hydration) or retry with AI.';
+              'No reviewed template matched "${widget.request.prompt}" closely. Try clearer daily-habit keywords (like sleep, posture, hydration, or skincare), or switch to AI generation.';
         });
         return;
       }
@@ -470,9 +470,9 @@ class _AiGeneratingScreenState extends ConsumerState<AiGeneratingScreen>
 
       if (!preMatch.isUsableMatch) {
         setState(() {
-          _status = _GenerationStatus.failed;
+          _status = _GenerationStatus.noMatch;
           _noticeMessage =
-              'AI service is currently unavailable and no reviewed template matched that goal closely. Revise your goal or try again.';
+              'AI could not be reached and no reviewed template closely matched "${widget.request.prompt}". Edit your goal to include a specific wellness area or try AI again.';
         });
         return;
       }
@@ -530,6 +530,7 @@ class _AiGeneratingScreenState extends ConsumerState<AiGeneratingScreen>
     final String appBarTitle = switch (_status) {
       _GenerationStatus.loading => 'Creating Pathway',
       _GenerationStatus.ready => 'Your Pathway Preview',
+      _GenerationStatus.noMatch => 'No Curated Match',
       _GenerationStatus.safetyRefusal => 'Wellness Boundary',
       _GenerationStatus.failed => 'Unable to Generate',
     };
@@ -555,6 +556,7 @@ class _AiGeneratingScreenState extends ConsumerState<AiGeneratingScreen>
           child: switch (_status) {
             _GenerationStatus.loading => _buildLoadingView(context),
             _GenerationStatus.ready => _buildResultView(context),
+            _GenerationStatus.noMatch => _buildNoMatchView(context),
             _GenerationStatus.safetyRefusal => _buildSafetyRefusalView(context),
             _GenerationStatus.failed => _buildFailedView(context),
           },
@@ -917,6 +919,66 @@ class _AiGeneratingScreenState extends ConsumerState<AiGeneratingScreen>
       'home_basic_gear' => 'Basic gear',
       _ => 'Home (no gear)',
     };
+  }
+
+  Widget _buildNoMatchView(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    final colorScheme = Theme.of(context).colorScheme;
+
+    return Center(
+      child: SingleChildScrollView(
+        padding: AppSpacing.screenPadding,
+        child: Card(
+          key: const Key('no_match_card'),
+          child: Padding(
+            padding: const EdgeInsets.all(AppSpacing.lg),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                CircleAvatar(
+                  radius: 28,
+                  backgroundColor: colorScheme.secondaryContainer,
+                  child: Icon(
+                    Icons.search_off_rounded,
+                    size: 30,
+                    color: colorScheme.onSecondaryContainer,
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.md),
+                Text(
+                  'No matching reviewed template',
+                  style: textTheme.titleLarge,
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: AppSpacing.sm),
+                Text(
+                  _noticeMessage ??
+                      'No reviewed template matched this goal closely enough. Edit your goal or try generating with AI.',
+                  style: textTheme.bodyMedium?.copyWith(
+                    color: colorScheme.onSurfaceVariant,
+                    height: 1.45,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: AppSpacing.lg),
+                FilledButton(
+                  key: const Key('no_match_retry_ai_button'),
+                  onPressed: () => _retryGeneration(forceLiveAi: true),
+                  child: const Text('Try AI Again'),
+                ),
+                const SizedBox(height: AppSpacing.sm),
+                OutlinedButton(
+                  key: const Key('no_match_edit_button'),
+                  onPressed: _cancelAndPop,
+                  child: const Text('Edit Goal'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   Widget _buildFailedView(BuildContext context) {

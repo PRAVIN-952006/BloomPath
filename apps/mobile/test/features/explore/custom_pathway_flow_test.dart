@@ -641,7 +641,7 @@ void main() {
     );
 
     testWidgets(
-      'unrelated prompt offline shows honest failure view instead of unrelated template',
+      'unrelated prompt offline shows No Curated Match UI with Edit Goal and Try AI',
       (tester) async {
         tester.view.physicalSize = const Size(390, 844);
         tester.view.devicePixelRatio = 1.0;
@@ -667,9 +667,14 @@ void main() {
         await tester.pump();
         await tester.pumpAndSettle();
 
-        expect(find.text('Could not load a pathway'), findsOneWidget);
-        expect(find.text('Revise Goal'), findsOneWidget);
-        expect(find.text('Try AI Again'), findsOneWidget);
+        expect(find.byKey(const Key('no_match_card')), findsOneWidget);
+        expect(find.text('No Curated Match'), findsOneWidget);
+        expect(find.text('No matching reviewed template'), findsOneWidget);
+        expect(find.byKey(const Key('no_match_edit_button')), findsOneWidget);
+        expect(
+          find.byKey(const Key('no_match_retry_ai_button')),
+          findsOneWidget,
+        );
         expect(find.byKey(const Key('fallback_notice_banner')), findsNothing);
         expect(find.text('2-Week Circadian Sleep Reset'), findsNothing);
         expect(tester.takeException(), isNull);
@@ -867,6 +872,208 @@ void main() {
 
         expect(find.byKey(const Key('safety_refusal_card')), findsOneWidget);
         expect(find.byKey(const Key('fallback_notice_banner')), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'rejects whitespace-padded short prompt and clears via clear icon',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final prefs = await initPrefsWithProfile();
+        await tester.pumpWidget(
+          buildApp(prefs: prefs, home: const CreatePathwayScreen()),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          find.byKey(const Key('custom_pathway_prompt_field')),
+          '    sleep     ',
+        );
+        await tester.ensureVisible(
+          find.byKey(const Key('generate_pathway_button')),
+        );
+        await tester.tap(find.byKey(const Key('generate_pathway_button')));
+        await tester.pumpAndSettle();
+
+        expect(find.textContaining('at least 10 characters'), findsOneWidget);
+
+        await tester.ensureVisible(
+          find.byKey(const Key('clear_prompt_button')),
+        );
+        await tester.tap(find.byKey(const Key('clear_prompt_button')));
+        await tester.pumpAndSettle();
+
+        final field = tester.widget<TextFormField>(
+          find.byKey(const Key('custom_pathway_prompt_field')),
+        );
+        expect(field.controller!.text, isEmpty);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'overriding preferences never mutates saved userProfileProvider state',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final prefs = await initPrefsWithProfile();
+        final container = ProviderContainer(
+          overrides: [
+            sharedPreferencesProvider.overrideWithValue(prefs),
+            authStateProvider.overrideWith(
+              (ref) => Stream<AuthUser?>.value(
+                const AuthUser(id: 'u1', email: 'test@bloompath.app'),
+              ),
+            ),
+            templateServiceProvider.overrideWithValue(
+              _FakeTemplateService(_curatedFixtures),
+            ),
+            aiServiceProvider.overrideWithValue(const MockAIService()),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              theme: AppTheme.light,
+              home: const CreatePathwayScreen(),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.ensureVisible(find.widgetWithText(ChoiceChip, 'Advanced'));
+        await tester.tap(find.widgetWithText(ChoiceChip, 'Advanced'));
+        await tester.ensureVisible(find.widgetWithText(ChoiceChip, '10 min'));
+        await tester.tap(find.widgetWithText(ChoiceChip, '10 min'));
+        await tester.pumpAndSettle();
+
+        final saved = container.read(userProfileProvider);
+        expect(saved?.experienceLevel, 'intermediate');
+        expect(saved?.dailyAvailableMinutes, 30);
+        expect(saved?.environment, 'gym');
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'all 6 starter chips populate valid prompts and Back preserves text',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final prefs = await initPrefsWithProfile();
+        await tester.pumpWidget(
+          buildApp(
+            prefs: prefs,
+            aiService: _DelayedOrFailingAIService(
+              (_) async => throw StateError('offline'),
+            ),
+            home: const CreatePathwayScreen(),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        const starterLabels = <String>[
+          'Fix 3 am sleep',
+          'Desk neck relief',
+          'Beginner strength',
+          'Calm skin routine',
+          'Exam focus',
+          'Daily hydration',
+        ];
+        for (final label in starterLabels) {
+          await tester.ensureVisible(find.text(label));
+          await tester.tap(find.text(label));
+          await tester.pumpAndSettle();
+          final field = tester.widget<TextFormField>(
+            find.byKey(const Key('custom_pathway_prompt_field')),
+          );
+          expect(
+            field.controller!.text.trim().length,
+            greaterThanOrEqualTo(10),
+          );
+        }
+
+        // Replace with unrelated prompt, hit Offline mode -> No Match -> Edit Goal preserves text.
+        await tester.enterText(
+          find.byKey(const Key('custom_pathway_prompt_field')),
+          'Repair my bicycle chain in the garage',
+        );
+        await tester.ensureVisible(
+          find.byKey(const Key('prefer_reviewed_fallback_switch')),
+        );
+        await tester.tap(
+          find.byKey(const Key('prefer_reviewed_fallback_switch')),
+        );
+        await tester.ensureVisible(
+          find.byKey(const Key('generate_pathway_button')),
+        );
+        await tester.tap(find.byKey(const Key('generate_pathway_button')));
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('no_match_card')), findsOneWidget);
+
+        await tester.tap(find.byKey(const Key('no_match_edit_button')));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(CreatePathwayScreen), findsOneWidget);
+        final preserved = tester.widget<TextFormField>(
+          find.byKey(const Key('custom_pathway_prompt_field')),
+        );
+        expect(
+          preserved.controller!.text,
+          'Repair my bicycle chain in the garage',
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'renders cleanly at 1.3x text scale without overflow on Create & No-Match',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final prefs = await initPrefsWithProfile();
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              sharedPreferencesProvider.overrideWithValue(prefs),
+              authStateProvider.overrideWith(
+                (ref) => Stream<AuthUser?>.value(
+                  const AuthUser(id: 'u1', email: 'test@bloompath.app'),
+                ),
+              ),
+              templateServiceProvider.overrideWithValue(
+                _FakeTemplateService(_curatedFixtures),
+              ),
+            ],
+            child: MaterialApp(
+              theme: AppTheme.dark,
+              builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(
+                  context,
+                ).copyWith(textScaler: const TextScaler.linear(1.3)),
+                child: child!,
+              ),
+              home: const CreatePathwayScreen(),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byType(CreatePathwayScreen), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
     );

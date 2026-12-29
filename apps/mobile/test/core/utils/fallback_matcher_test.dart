@@ -419,5 +419,101 @@ void main() {
       );
       expect(saturated.confidence, inInclusiveRange(0.0, 1.0));
     });
+
+    test(
+      'rejects unrelated sentences containing only a single weak context word',
+      () {
+        final chairPrompt = matcher.match(
+          'Paint my wooden chair blue on Tuesday afternoon',
+          _templates,
+        );
+        expect(chairPrompt.hasMatch, isFalse);
+        expect(chairPrompt.meetsThreshold, isFalse);
+        expect(
+          chairPrompt.confidence,
+          lessThan(FallbackMatcher.minimumConfidenceThreshold),
+        );
+
+        final morningPrompt = matcher.match(
+          'Fixed my bicycle tire in the morning before work',
+          _templates,
+        );
+        expect(morningPrompt.hasMatch, isFalse);
+        expect(morningPrompt.meetsThreshold, isFalse);
+      },
+    );
+
+    test('rejects prompts consisting only of stop words', () {
+      final stopOnly = matcher.match(
+        '   get my a for the plan routine with you   ',
+        _templates,
+      );
+      expect(stopOnly.hasMatch, isFalse);
+      expect(stopOnly.confidence, 0.0);
+    });
+
+    test('is deterministic for identical prompts and preferences', () {
+      const prompt = 'Fix 3 am insomnia and neck pain at my desk';
+      final a = matcher.rankedMatches(
+        prompt,
+        _templates,
+        experienceLevel: 'beginner',
+        dailyAvailableMinutes: 20,
+        environment: 'home_no_equipment',
+      );
+      final b = matcher.rankedMatches(
+        prompt,
+        _templates,
+        experienceLevel: 'beginner',
+        dailyAvailableMinutes: 20,
+        environment: 'home_no_equipment',
+      );
+      expect(a.length, b.length);
+      for (var i = 0; i < a.length; i++) {
+        expect(a[i].template?.id, b[i].template?.id);
+        expect(a[i].confidence, b[i].confidence);
+      }
+    });
+
+    test('ranks dominant topic first on ambiguous multi-topic prompts', () {
+      final ergonomicsDominant = matcher.match(
+        'Stiff neck pain and back slouch sitting at my desk every morning',
+        _templates,
+      );
+      expect(
+        ergonomicsDominant.template?.id,
+        'ergonomics-desk-posture-reset-v1',
+      );
+      expect(ergonomicsDominant.matchedCategories.first, 'ergonomics');
+      expect(
+        ergonomicsDominant.matchedCategories.length,
+        greaterThanOrEqualTo(2),
+      );
+    });
+
+    test('confidence increases with richer matching wellness evidence', () {
+      final weakOnly = matcher.rankedMatches(
+        'Change something every morning',
+        _templates,
+      );
+      final singleCore = matcher.match('Improve my sleep quality', _templates);
+      final multiPhrase = matcher.match(
+        'Fix my 3 am insomnia and late night sleep schedule',
+        _templates,
+      );
+
+      final weakScore = weakOnly.isEmpty ? 0.0 : weakOnly.first.confidence;
+      expect(singleCore.confidence, greaterThan(weakScore));
+      expect(multiPhrase.confidence, greaterThan(singleCore.confidence));
+    });
+
+    test('prefers everyday meals over hostel meals when hostel is omitted', () {
+      final homeMeals = matcher.match(
+        'Build a balanced everyday meals eating habit',
+        _templates,
+      );
+      expect(homeMeals.template?.id, 'nutrition-everyday-meals-v1');
+      expect(homeMeals.isHighConfidence, isTrue);
+    });
   });
 }
