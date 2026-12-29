@@ -603,5 +603,110 @@ void main() {
         isTrue,
       );
     });
+
+    testWidgets(
+      'backend safetyGuard error messages trigger Wellness Boundary without fallback',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final prefs = await initPrefsWithProfile();
+        await tester.pumpWidget(
+          buildApp(
+            prefs: prefs,
+            aiService: _DelayedOrFailingAIService(
+              (_) async => throw Exception(
+                "invalid-argument: BloomPath can't advise on medicines. Please ask a doctor or pharmacist.",
+              ),
+            ),
+            home: const AiGeneratingScreen(
+              request: PathwayGenerationRequest(
+                prompt: 'Waking up at 3 am with bad insomnia every night',
+                experienceLevel: 'beginner',
+                dailyAvailableMinutes: 20,
+                environment: 'home_no_equipment',
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('safety_refusal_card')), findsOneWidget);
+        expect(find.byKey(const Key('fallback_notice_banner')), findsNothing);
+        expect(find.text('2-Week Circadian Sleep Reset'), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'unrelated prompt offline shows honest failure view instead of unrelated template',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final prefs = await initPrefsWithProfile();
+        await tester.pumpWidget(
+          buildApp(
+            prefs: prefs,
+            aiService: _DelayedOrFailingAIService(
+              (_) async => throw StateError('unavailable: device offline'),
+            ),
+            home: const AiGeneratingScreen(
+              request: PathwayGenerationRequest(
+                prompt: 'Repair my bicycle chain and tune the brakes',
+                experienceLevel: 'beginner',
+                dailyAvailableMinutes: 20,
+                environment: 'home_no_equipment',
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pumpAndSettle();
+
+        expect(find.text('Could not load a pathway'), findsOneWidget);
+        expect(find.text('Revise Goal'), findsOneWidget);
+        expect(find.text('Try AI Again'), findsOneWidget);
+        expect(find.byKey(const Key('fallback_notice_banner')), findsNothing);
+        expect(find.text('2-Week Circadian Sleep Reset'), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets('renders Weekly milestones cleanly inside RoadmapPlanDetails', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final prefs = await initPrefsWithProfile();
+      await tester.pumpWidget(
+        buildApp(
+          prefs: prefs,
+          aiService: const MockAIService(),
+          home: const AiGeneratingScreen(
+            request: PathwayGenerationRequest(
+              prompt: 'Waking up at 3 am with bad insomnia every night',
+              experienceLevel: 'beginner',
+              dailyAvailableMinutes: 20,
+              environment: 'home_no_equipment',
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pumpAndSettle();
+
+      expect(find.text('Weekly milestones'), findsOneWidget);
+      expect(
+        find.textContaining('Week 1: Week 1 Consistency Anchor'),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    });
   });
 }

@@ -165,6 +165,8 @@ class _CreatePathwayScreenState extends ConsumerState<CreatePathwayScreen> {
     final isValid = _formKey.currentState?.validate() ?? false;
     if (!isValid) return;
 
+    FocusScope.of(context).unfocus();
+
     final request = PathwayGenerationRequest(
       prompt: _promptController.text.trim(),
       experienceLevel: _experienceLevel,
@@ -455,8 +457,16 @@ class _CreatePathwayScreenState extends ConsumerState<CreatePathwayScreen> {
                 FilledButton.icon(
                   key: const Key('generate_pathway_button'),
                   onPressed: _submit,
-                  icon: const Icon(Icons.auto_awesome),
-                  label: const Text('Generate Pathway'),
+                  icon: Icon(
+                    _preferReviewedFallback
+                        ? Icons.verified_outlined
+                        : Icons.auto_awesome,
+                  ),
+                  label: Text(
+                    _preferReviewedFallback
+                        ? 'Find Matching Plan'
+                        : 'Generate Pathway',
+                  ),
                 ),
                 const SizedBox(height: AppSpacing.md),
               ],

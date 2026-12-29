@@ -121,6 +121,36 @@ class RoadmapPlanDetails extends StatelessWidget {
             height: 1.45,
           ),
         ),
+        if (roadmap.milestones.isNotEmpty) ...[
+          const SizedBox(height: AppSpacing.md),
+          Text(
+            'Weekly milestones',
+            style: textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          ...roadmap.milestones.map(
+            (milestone) => Padding(
+              padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(
+                    Icons.flag_outlined,
+                    size: 18,
+                    color: colorScheme.primary,
+                  ),
+                  const SizedBox(width: AppSpacing.sm),
+                  Expanded(
+                    child: Text(
+                      'Week ${milestone.weekNumber}: ${milestone.title}',
+                      style: textTheme.bodyMedium?.copyWith(height: 1.35),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
         const SizedBox(height: AppSpacing.md),
         Text(
           'Phase breakdown',

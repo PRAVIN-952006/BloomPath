@@ -25,8 +25,14 @@ class FallbackMatchResult {
 
   bool get hasMatch => template != null;
 
+  bool get isUsableMatch =>
+      hasMatch && confidence >= FallbackMatcher.minimumConfidenceThreshold;
+
   bool get isHighConfidence =>
       hasMatch && confidence >= FallbackMatcher.highConfidenceThreshold;
+
+  String? get primaryCategory =>
+      matchedCategories.isNotEmpty ? matchedCategories.first : null;
 }
 
 /// Tokenizes user prompts and ranks bundled curated [Roadmap] templates using
@@ -34,6 +40,7 @@ class FallbackMatchResult {
 class FallbackMatcher {
   const FallbackMatcher();
 
+  static const double minimumConfidenceThreshold = 0.25;
   static const double highConfidenceThreshold = 0.65;
 
   static const Set<String> _stopWords = <String>{
@@ -115,13 +122,24 @@ class FallbackMatcher {
     'couch to 5k': 'fitness',
     'body weight': 'fitness',
     'stress relief': 'mental',
+    'calm down': 'mental',
     'deep breath': 'mental',
     'deep breathing': 'mental',
+    'screen time': 'eyecare',
+    'eye fatigue': 'eyecare',
+    'water intake': 'hydration',
+    'study habits': 'study',
+    'muscle strength': 'fitness',
+    'flaky scalp': 'haircare',
+    'clogged pores': 'skincare',
+    'late dinner': 'nutrition',
+    'junk food': 'nutrition',
   };
 
   static const Map<String, String> _tokenCategories = <String, String>{
     // Sleep
     'sleep': 'sleep',
+    'sleeping': 'sleep',
     'insomnia': 'sleep',
     'bedtime': 'sleep',
     'bed': 'sleep',
@@ -130,11 +148,13 @@ class FallbackMatcher {
     'nap': 'sleep',
     'rest': 'sleep',
     'tired': 'sleep',
+    'drowsy': 'sleep',
     'groggy': 'sleep',
     'snooze': 'sleep',
     'oversleep': 'sleep',
     'sleepless': 'sleep',
     'night': 'sleep',
+    'unwind': 'sleep',
     'melatonin': 'sleep',
 
     // Skincare
@@ -207,6 +227,8 @@ class FallbackMatcher {
     'concentrate': 'study',
     'memorize': 'study',
     'semester': 'study',
+    'cramming': 'study',
+    'overthinking': 'mental',
 
     // Ergonomics
     'ergonomics': 'ergonomics',
@@ -346,6 +368,22 @@ class FallbackMatcher {
         final singular = current.substring(0, current.length - 1);
         if (_tokenCategories.containsKey(singular)) {
           addToken(singular);
+        }
+      }
+      if (current.length > 5 && current.endsWith('ing')) {
+        final stem = current.substring(0, current.length - 3);
+        if (_tokenCategories.containsKey(stem)) {
+          addToken(stem);
+        } else if (_tokenCategories.containsKey('${stem}e')) {
+          addToken('${stem}e');
+        }
+      }
+      if (current.length > 4 && current.endsWith('ed')) {
+        final stem = current.substring(0, current.length - 2);
+        if (_tokenCategories.containsKey(stem)) {
+          addToken(stem);
+        } else if (_tokenCategories.containsKey('${stem}e')) {
+          addToken('${stem}e');
         }
       }
     }

@@ -262,11 +262,47 @@ void main() {
       expect(result.confidence, 0.0);
     });
 
-    test('returns zero confidence when prompt is empty or nonsense', () {
+    test('returns zero confidence when prompt is empty or unrelated', () {
       expect(matcher.match('', _templates).hasMatch, isFalse);
       final nonsense = matcher.match('qqzzxxyy blarg flibber', _templates);
       expect(nonsense.hasMatch, isFalse);
+      expect(nonsense.isUsableMatch, isFalse);
       expect(nonsense.confidence, 0.0);
+
+      final unrelated = matcher.match(
+        'Repair my bicycle chain in the garage',
+        _templates,
+      );
+      expect(unrelated.hasMatch, isFalse);
+      expect(unrelated.isUsableMatch, isFalse);
+      expect(unrelated.confidence, 0.0);
+    });
+
+    test('maps inflected words and contextual phrases cleanly', () {
+      final sleeping = matcher.match(
+        'Trouble sleeping late and waking up tired',
+        _templates,
+      );
+      expect(sleeping.template?.id, 'sleep-circadian-reset-v1');
+      expect(sleeping.isUsableMatch, isTrue);
+
+      final cramming = matcher.match(
+        'Stop cramming before final exams',
+        _templates,
+      );
+      expect(cramming.template?.id, 'study-focus-v1');
+
+      final overthinking = matcher.match(
+        'Overthinking makes me anxious before bed',
+        _templates,
+      );
+      expect(overthinking.matchedCategories, contains('mental'));
+
+      final screenTime = matcher.match(
+        'Reduce late evening screen time for my eyes',
+        _templates,
+      );
+      expect(screenTime.template?.id, 'eyecare-screen-break-reset-v1');
     });
 
     test(

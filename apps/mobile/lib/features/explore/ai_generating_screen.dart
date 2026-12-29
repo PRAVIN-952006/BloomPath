@@ -212,17 +212,27 @@ bool isSafetyRefusalError(Object error) {
   if (error is SafetyRefusalException) return true;
   final text = error.toString().toLowerCase();
   if (text.contains('wellness_safety_refusal') ||
-      text.contains('safetyrefusal')) {
+      text.contains('safetyrefusal') ||
+      text.contains('safety refusal') ||
+      text.contains("bloompath can't")) {
     return true;
   }
-  if (text.contains('invalid-argument') &&
-      (text.contains('diagnos') ||
-          text.contains('prescri') ||
-          text.contains('medical') ||
-          text.contains('1200'))) {
-    return true;
-  }
-  return false;
+  const refusalHints = <String>[
+    'diagnos',
+    'prescri',
+    'medicin',
+    'medical',
+    'very low calorie',
+    'crash diet',
+    'hurt yourself',
+    'crisis line',
+    '1200',
+  ];
+  return refusalHints.any(text.contains) &&
+      (text.contains('invalid-argument') ||
+          text.contains('failed-precondition') ||
+          text.contains('cannot ') ||
+          text.contains("can't "));
 }
 
 enum _GenerationStatus { loading, ready, safetyRefusal, failed }
@@ -256,6 +266,7 @@ class _AiGeneratingScreenState extends ConsumerState<AiGeneratingScreen>
   String? _noticeMessage;
   String? _safetyMessage;
   bool _cancelled = false;
+  int _generationEpoch = 0;
   Timer? _minDelayTimer;
   Completer<void>? _minDelayCompleter;
 
@@ -326,20 +337,29 @@ class _AiGeneratingScreenState extends ConsumerState<AiGeneratingScreen>
     }
   }
 
+  void _enterSafetyRefusal(String message) {
+    _breathingController.stop();
+    setState(() {
+      _status = _GenerationStatus.safetyRefusal;
+      _safetyMessage = message;
+      _usedFallback = false;
+      _generatedRoadmap = null;
+      _fallbackMatch = null;
+      _noticeMessage = null;
+    });
+  }
+
   Future<void> _runGeneration({bool forceLiveAi = false}) async {
-    if (_isInactive) return;
+    final int epoch = ++_generationEpoch;
+    bool isStale() => _isInactive || epoch != _generationEpoch;
+
+    if (isStale()) return;
 
     final safety = evaluateWellnessSafety(widget.request.prompt);
     if (!safety.allowed) {
-      _breathingController.stop();
-      setState(() {
-        _status = _GenerationStatus.safetyRefusal;
-        _safetyMessage =
-            safety.message ?? const SafetyRefusalException().message;
-        _usedFallback = false;
-        _generatedRoadmap = null;
-        _fallbackMatch = null;
-      });
+      _enterSafetyRefusal(
+        safety.message ?? const SafetyRefusalException().message,
+      );
       return;
     }
 
@@ -347,7 +367,7 @@ class _AiGeneratingScreenState extends ConsumerState<AiGeneratingScreen>
     final minDelayFuture = _waitMinimumDuration();
 
     final templates = await templatesFuture;
-    if (_isInactive) return;
+    if (isStale()) return;
 
     final matcher = ref.read(fallbackMatcherProvider);
     final preMatch = matcher.match(
@@ -360,32 +380,23 @@ class _AiGeneratingScreenState extends ConsumerState<AiGeneratingScreen>
 
     if (!forceLiveAi && widget.request.preferReviewedFallback) {
       await minDelayFuture;
-      if (_isInactive) return;
+      if (isStale()) return;
       _breathingController.stop();
 
-      final fallback = preMatch.hasMatch
-          ? preMatch
-          : matcher.matchOrDefault(
-              widget.request.prompt,
-              templates,
-              experienceLevel: widget.request.experienceLevel,
-              dailyAvailableMinutes: widget.request.dailyAvailableMinutes,
-              environment: widget.request.environment,
-            );
-      if (!fallback.hasMatch) {
+      if (!preMatch.isUsableMatch) {
         setState(() {
           _status = _GenerationStatus.failed;
           _noticeMessage =
-              'No reviewed local pathways could be loaded for offline matching.';
+              'No reviewed template matched that goal closely. Try adding clearer wellness keywords (such as sleep, skincare, posture, or hydration) or retry with AI.';
         });
         return;
       }
 
-      final confidencePct = (fallback.confidence * 100).round();
+      final confidencePct = (preMatch.confidence * 100).round();
       setState(() {
         _status = _GenerationStatus.ready;
-        _generatedRoadmap = fallback.template;
-        _fallbackMatch = fallback;
+        _generatedRoadmap = preMatch.template;
+        _fallbackMatch = preMatch;
         _usedFallback = true;
         _showReviewedAlternative = false;
         _noticeMessage =
@@ -395,18 +406,15 @@ class _AiGeneratingScreenState extends ConsumerState<AiGeneratingScreen>
     }
 
     try {
-      final inferredCategory = preMatch.matchedCategories.isNotEmpty
-          ? preMatch.matchedCategories.first
-          : null;
       final roadmap = await ref
           .read(aiServiceProvider)
           .generateRoadmap(
             goal: widget.request.prompt,
-            category: inferredCategory,
+            category: preMatch.primaryCategory,
             durationWeeks: widget.request.durationWeeks,
           );
       await minDelayFuture;
-      if (_isInactive) return;
+      if (isStale()) return;
 
       _breathingController.stop();
       setState(() {
@@ -419,49 +427,33 @@ class _AiGeneratingScreenState extends ConsumerState<AiGeneratingScreen>
       });
     } catch (error) {
       await minDelayFuture;
-      if (_isInactive) return;
+      if (isStale()) return;
       _breathingController.stop();
 
       if (isSafetyRefusalError(error)) {
         final rawMessage = error is SafetyRefusalException
             ? error.message
             : 'BloomPath provides general wellness guidance only and cannot assist with medical diagnosis, prescriptions, or extreme calorie restrictions.';
-        setState(() {
-          _status = _GenerationStatus.safetyRefusal;
-          _safetyMessage = rawMessage;
-          _usedFallback = false;
-          _generatedRoadmap = null;
-          _fallbackMatch = null;
-        });
+        _enterSafetyRefusal(rawMessage);
         return;
       }
 
-      final fallback = preMatch.hasMatch
-          ? preMatch
-          : matcher.matchOrDefault(
-              widget.request.prompt,
-              templates,
-              experienceLevel: widget.request.experienceLevel,
-              dailyAvailableMinutes: widget.request.dailyAvailableMinutes,
-              environment: widget.request.environment,
-            );
-
-      if (!fallback.hasMatch) {
+      if (!preMatch.isUsableMatch) {
         setState(() {
           _status = _GenerationStatus.failed;
           _noticeMessage =
-              'AI service is unavailable and no local pathways could be loaded.';
+              'AI service is currently unavailable and no reviewed template matched that goal closely. Revise your goal or try again.';
         });
         return;
       }
 
       setState(() {
         _status = _GenerationStatus.ready;
-        _generatedRoadmap = fallback.template;
-        _fallbackMatch = fallback;
+        _generatedRoadmap = preMatch.template;
+        _fallbackMatch = preMatch;
         _usedFallback = true;
         _showReviewedAlternative = false;
-        _noticeMessage = _buildFallbackNotice(error, fallback);
+        _noticeMessage = _buildFallbackNotice(error, preMatch);
       });
     }
   }
@@ -512,6 +504,7 @@ class _AiGeneratingScreenState extends ConsumerState<AiGeneratingScreen>
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) {
           _cancelled = true;
+          _cancelMinDelayTimer();
           _breathingController.stop();
         }
       },
@@ -897,42 +890,45 @@ class _AiGeneratingScreenState extends ConsumerState<AiGeneratingScreen>
     final colorScheme = Theme.of(context).colorScheme;
 
     return Center(
-      child: Padding(
+      child: SingleChildScrollView(
         padding: AppSpacing.screenPadding,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.error_outline, size: 48, color: colorScheme.error),
-            const SizedBox(height: AppSpacing.md),
-            Text(
-              'Could not load a pathway',
-              style: textTheme.titleMedium,
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: AppSpacing.xs),
-            Text(
-              _noticeMessage ?? 'Please check your connection and try again.',
-              style: textTheme.bodyMedium?.copyWith(
-                color: colorScheme.onSurfaceVariant,
-              ),
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: AppSpacing.lg),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
+        child: Card(
+          child: Padding(
+            padding: const EdgeInsets.all(AppSpacing.lg),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                Icon(Icons.error_outline, size: 48, color: colorScheme.error),
+                const SizedBox(height: AppSpacing.md),
+                Text(
+                  'Could not load a pathway',
+                  style: textTheme.titleMedium,
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: AppSpacing.xs),
+                Text(
+                  _noticeMessage ??
+                      'Please check your connection and try again.',
+                  style: textTheme.bodyMedium?.copyWith(
+                    color: colorScheme.onSurfaceVariant,
+                    height: 1.45,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: AppSpacing.lg),
+                FilledButton(
+                  onPressed: () => _retryGeneration(forceLiveAi: true),
+                  child: const Text('Try AI Again'),
+                ),
+                const SizedBox(height: AppSpacing.sm),
                 OutlinedButton(
                   onPressed: _cancelAndPop,
-                  child: const Text('Go Back'),
-                ),
-                const SizedBox(width: AppSpacing.sm),
-                FilledButton(
-                  onPressed: _retryGeneration,
-                  child: const Text('Try Again'),
+                  child: const Text('Revise Goal'),
                 ),
               ],
             ),
-          ],
+          ),
         ),
       ),
     );
