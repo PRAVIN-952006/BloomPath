@@ -167,6 +167,7 @@ class FallbackMatcher {
     'strength': 'fitness',
     'muscle': 'fitness',
     'cardio': 'fitness',
+    'yoga': 'fitness',
     'run': 'fitness',
     'running': 'fitness',
     'jog': 'fitness',
@@ -200,9 +201,11 @@ class FallbackMatcher {
     'lecture': 'study',
     'pomodoro': 'study',
     'procrastinate': 'study',
+    'procrastinating': 'study',
     'procrastination': 'study',
     'concentration': 'study',
     'concentrate': 'study',
+    'memorize': 'study',
     'semester': 'study',
 
     // Ergonomics
@@ -306,6 +309,10 @@ class FallbackMatcher {
   List<String> tokenize(String prompt) {
     final normalized = prompt
         .toLowerCase()
+        .replaceAllMapped(
+          RegExp(r'\b([1-9]|1[0-2]):00\s*(am|pm)\b'),
+          (m) => '${m.group(1)} ${m.group(2)}',
+        )
         .replaceAll(RegExp(r"['’]"), '')
         .replaceAll(RegExp(r'[^a-z0-9]+'), ' ')
         .trim();
@@ -351,10 +358,26 @@ class FallbackMatcher {
     String? experienceLevel,
     int? dailyAvailableMinutes,
   }) {
-    if (templates.isEmpty) return FallbackMatchResult.empty;
+    final ranked = rankedMatches(
+      prompt,
+      templates,
+      experienceLevel: experienceLevel,
+      dailyAvailableMinutes: dailyAvailableMinutes,
+    );
+    return ranked.isEmpty ? FallbackMatchResult.empty : ranked.first;
+  }
+
+  /// Returns all matching curated templates sorted from highest to lowest score.
+  List<FallbackMatchResult> rankedMatches(
+    String prompt,
+    List<Roadmap> templates, {
+    String? experienceLevel,
+    int? dailyAvailableMinutes,
+  }) {
+    if (templates.isEmpty) return const <FallbackMatchResult>[];
 
     final tokens = tokenize(prompt);
-    if (tokens.isEmpty) return FallbackMatchResult.empty;
+    if (tokens.isEmpty) return const <FallbackMatchResult>[];
 
     final categoryScores = <String, double>{};
     final matchedTokens = <String>[];
@@ -377,9 +400,14 @@ class FallbackMatcher {
       (best, value) => value > best ? value : best,
     );
 
-    Roadmap? bestTemplate;
-    var bestScore = 0.0;
+    final sortedCategories = categoryScores.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    final unmodifiableCategories = List<String>.unmodifiable(
+      sortedCategories.map((entry) => entry.key),
+    );
+    final unmodifiableTokens = List<String>.unmodifiable(matchedTokens);
 
+    final results = <FallbackMatchResult>[];
     for (final roadmap in templates) {
       final score = _scoreTemplate(
         roadmap: roadmap,
@@ -389,27 +417,20 @@ class FallbackMatcher {
         experienceLevel: experienceLevel,
         dailyAvailableMinutes: dailyAvailableMinutes,
       );
-      if (score > bestScore) {
-        bestScore = score;
-        bestTemplate = roadmap;
+      if (score > 0.0) {
+        results.add(
+          FallbackMatchResult(
+            template: roadmap,
+            confidence: score.clamp(0.0, 1.0),
+            matchedCategories: unmodifiableCategories,
+            matchedTokens: unmodifiableTokens,
+          ),
+        );
       }
     }
 
-    if (bestTemplate == null || bestScore <= 0.0) {
-      return FallbackMatchResult.empty;
-    }
-
-    final sortedCategories = categoryScores.entries.toList()
-      ..sort((a, b) => b.value.compareTo(a.value));
-
-    return FallbackMatchResult(
-      template: bestTemplate,
-      confidence: bestScore.clamp(0.0, 1.0),
-      matchedCategories: List<String>.unmodifiable(
-        sortedCategories.map((entry) => entry.key),
-      ),
-      matchedTokens: List<String>.unmodifiable(matchedTokens),
-    );
+    results.sort((a, b) => b.confidence.compareTo(a.confidence));
+    return List<FallbackMatchResult>.unmodifiable(results);
   }
 
   /// Always returns a fallback template when [templates] is non-empty, choosing

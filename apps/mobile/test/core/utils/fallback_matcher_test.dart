@@ -282,6 +282,27 @@ void main() {
       },
     );
 
+    test('normalizes 3:00 am clock notation and new synonyms cleanly', () {
+      final clockResult = matcher.match(
+        'Waking up at 3:00 am with sleepless nights',
+        _templates,
+      );
+      expect(clockResult.template?.id, 'sleep-circadian-reset-v1');
+      expect(clockResult.matchedTokens, contains('3 am'));
+
+      final ranked = matcher.rankedMatches(
+        'Need cardio and yoga workout to build strength',
+        _templates,
+        experienceLevel: 'beginner',
+      );
+      expect(ranked.length, greaterThanOrEqualTo(2));
+      expect(
+        ranked.first.confidence,
+        greaterThanOrEqualTo(ranked[1].confidence),
+      );
+      expect(ranked.first.template?.id, 'fitness-beginner-bodyweight-v1');
+    });
+
     test('always keeps confidence within [0.0, 1.0]', () {
       final saturated = matcher.match(
         'sleep insomnia 3 am bedtime circadian midnight nap rest tired groggy snooze',

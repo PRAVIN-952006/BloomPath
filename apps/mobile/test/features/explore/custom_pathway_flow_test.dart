@@ -458,5 +458,61 @@ void main() {
       await tester.pump(const Duration(seconds: 5));
       await tester.pumpAndSettle();
     });
+
+    testWidgets(
+      'Offline / Reviewed Match Mode matches via FallbackMatcher and supports Retry AI',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        var aiCallCount = 0;
+        final prefs = await initPrefsWithProfile();
+        await tester.pumpWidget(
+          buildApp(
+            prefs: prefs,
+            aiService: _DelayedOrFailingAIService((goal) async {
+              aiCallCount++;
+              return const MockAIService().generateRoadmap(goal: goal);
+            }),
+            home: const CreatePathwayScreen(),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          find.byKey(const Key('custom_pathway_prompt_field')),
+          'Waking up at 3 am with bad insomnia every night',
+        );
+        await tester.ensureVisible(
+          find.byKey(const Key('prefer_reviewed_fallback_switch')),
+        );
+        await tester.tap(
+          find.byKey(const Key('prefer_reviewed_fallback_switch')),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.ensureVisible(
+          find.byKey(const Key('generate_pathway_button')),
+        );
+        await tester.tap(find.byKey(const Key('generate_pathway_button')));
+        await tester.pumpAndSettle();
+
+        expect(aiCallCount, 0);
+        expect(find.byKey(const Key('fallback_notice_banner')), findsOneWidget);
+        expect(
+          find.textContaining('Offline / Reviewed Match Mode'),
+          findsOneWidget,
+        );
+        expect(find.text('2-Week Circadian Sleep Reset'), findsOneWidget);
+
+        await tester.tap(find.text('Retry AI'));
+        await tester.pumpAndSettle();
+
+        expect(aiCallCount, 1);
+        expect(find.byKey(const Key('fallback_notice_banner')), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
 }

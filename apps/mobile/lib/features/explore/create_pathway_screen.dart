@@ -17,6 +17,7 @@ class PathwayGenerationRequest {
     required this.dailyAvailableMinutes,
     required this.environment,
     this.durationWeeks = 2,
+    this.preferReviewedFallback = false,
   });
 
   final String prompt;
@@ -24,6 +25,7 @@ class PathwayGenerationRequest {
   final int dailyAvailableMinutes;
   final String environment;
   final int durationWeeks;
+  final bool preferReviewedFallback;
 }
 
 class _StarterGoal {
@@ -92,6 +94,7 @@ class _CreatePathwayScreenState extends ConsumerState<CreatePathwayScreen> {
   late String _experienceLevel;
   late int _dailyAvailableMinutes;
   late String _environment;
+  bool _preferReviewedFallback = false;
   bool _hasEditedPreferences = false;
   String? _syncedProfileKey;
 
@@ -167,6 +170,7 @@ class _CreatePathwayScreenState extends ConsumerState<CreatePathwayScreen> {
       experienceLevel: _experienceLevel,
       dailyAvailableMinutes: _dailyAvailableMinutes,
       environment: _environment,
+      preferReviewedFallback: _preferReviewedFallback,
     );
 
     final adoptedTitle = await Navigator.of(context).push<String?>(
@@ -384,6 +388,27 @@ class _CreatePathwayScreenState extends ConsumerState<CreatePathwayScreen> {
                               },
                             );
                           }).toList(),
+                        ),
+                        const SizedBox(height: AppSpacing.sm),
+                        SwitchListTile.adaptive(
+                          key: const Key('prefer_reviewed_fallback_switch'),
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(
+                            'Offline / Reviewed Match Mode',
+                            style: textTheme.labelMedium?.copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          subtitle: Text(
+                            'Match directly from reviewed templates without calling AI.',
+                            style: textTheme.bodySmall?.copyWith(
+                              color: colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                          value: _preferReviewedFallback,
+                          onChanged: (value) {
+                            setState(() => _preferReviewedFallback = value);
+                          },
                         ),
                       ],
                     ),

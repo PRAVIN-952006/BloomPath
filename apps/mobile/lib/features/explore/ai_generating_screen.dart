@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -91,9 +93,14 @@ enum _GenerationStatus { loading, ready, safetyRefusal, failed }
 /// Calm breathing loader screen that calls [aiServiceProvider] and falls back
 /// gracefully to [FallbackMatcher] when offline, rate-limited, or unavailable.
 class AiGeneratingScreen extends ConsumerStatefulWidget {
-  const AiGeneratingScreen({super.key, required this.request});
+  const AiGeneratingScreen({
+    super.key,
+    required this.request,
+    this.minimumLoadingDuration = const Duration(milliseconds: 900),
+  });
 
   final PathwayGenerationRequest request;
+  final Duration minimumLoadingDuration;
 
   @override
   ConsumerState<AiGeneratingScreen> createState() => _AiGeneratingScreenState();
@@ -112,6 +119,8 @@ class _AiGeneratingScreenState extends ConsumerState<AiGeneratingScreen>
   String? _noticeMessage;
   String? _safetyMessage;
   bool _cancelled = false;
+  Timer? _minDelayTimer;
+  Completer<void>? _minDelayCompleter;
 
   @override
   void initState() {
@@ -130,14 +139,38 @@ class _AiGeneratingScreenState extends ConsumerState<AiGeneratingScreen>
   @override
   void dispose() {
     _cancelled = true;
+    _cancelMinDelayTimer();
     _breathingController.dispose();
     super.dispose();
   }
 
   bool get _isInactive => !mounted || _cancelled;
 
+  void _cancelMinDelayTimer() {
+    _minDelayTimer?.cancel();
+    _minDelayTimer = null;
+    if (_minDelayCompleter != null && !_minDelayCompleter!.isCompleted) {
+      _minDelayCompleter!.complete();
+    }
+    _minDelayCompleter = null;
+  }
+
+  Future<void> _waitMinimumDuration() {
+    if (widget.minimumLoadingDuration <= Duration.zero) {
+      return Future<void>.value();
+    }
+    _cancelMinDelayTimer();
+    final completer = Completer<void>();
+    _minDelayCompleter = completer;
+    _minDelayTimer = Timer(widget.minimumLoadingDuration, () {
+      if (!completer.isCompleted) completer.complete();
+    });
+    return completer.future;
+  }
+
   void _cancelAndPop() {
     _cancelled = true;
+    _cancelMinDelayTimer();
     _breathingController.stop();
     if (mounted) {
       Navigator.of(context).pop();
@@ -156,7 +189,7 @@ class _AiGeneratingScreenState extends ConsumerState<AiGeneratingScreen>
     }
   }
 
-  Future<void> _runGeneration() async {
+  Future<void> _runGeneration({bool forceLiveAi = false}) async {
     if (_isInactive) return;
 
     if (containsMedicalOrExtremeDietRequest(widget.request.prompt)) {
@@ -172,35 +205,79 @@ class _AiGeneratingScreenState extends ConsumerState<AiGeneratingScreen>
     }
 
     final templatesFuture = _loadCuratedTemplatesSafe();
+    final minDelayFuture = _waitMinimumDuration();
+
+    final templates = await templatesFuture;
+    if (_isInactive) return;
+
+    final matcher = ref.read(fallbackMatcherProvider);
+    final preMatch = matcher.match(
+      widget.request.prompt,
+      templates,
+      experienceLevel: widget.request.experienceLevel,
+      dailyAvailableMinutes: widget.request.dailyAvailableMinutes,
+    );
+
+    if (!forceLiveAi && widget.request.preferReviewedFallback) {
+      await minDelayFuture;
+      if (_isInactive) return;
+      _breathingController.stop();
+
+      final fallback = preMatch.hasMatch
+          ? preMatch
+          : matcher.matchOrDefault(
+              widget.request.prompt,
+              templates,
+              experienceLevel: widget.request.experienceLevel,
+              dailyAvailableMinutes: widget.request.dailyAvailableMinutes,
+            );
+      if (!fallback.hasMatch) {
+        setState(() {
+          _status = _GenerationStatus.failed;
+          _noticeMessage =
+              'No reviewed local pathways could be loaded for offline matching.';
+        });
+        return;
+      }
+
+      final confidencePct = (fallback.confidence * 100).round();
+      setState(() {
+        _status = _GenerationStatus.ready;
+        _generatedRoadmap = fallback.template;
+        _fallbackMatch = fallback;
+        _usedFallback = true;
+        _showReviewedAlternative = false;
+        _noticeMessage =
+            'Offline / Reviewed Match Mode active — matched our closest reviewed BloomPath template ($confidencePct% match).';
+      });
+      return;
+    }
 
     try {
+      final inferredCategory = preMatch.matchedCategories.isNotEmpty
+          ? preMatch.matchedCategories.first
+          : null;
       final roadmap = await ref
           .read(aiServiceProvider)
           .generateRoadmap(
             goal: widget.request.prompt,
+            category: inferredCategory,
             durationWeeks: widget.request.durationWeeks,
           );
-      final templates = await templatesFuture;
+      await minDelayFuture;
       if (_isInactive) return;
-
-      final matcher = ref.read(fallbackMatcherProvider);
-      final matched = matcher.match(
-        widget.request.prompt,
-        templates,
-        experienceLevel: widget.request.experienceLevel,
-        dailyAvailableMinutes: widget.request.dailyAvailableMinutes,
-      );
 
       _breathingController.stop();
       setState(() {
         _status = _GenerationStatus.ready;
         _generatedRoadmap = roadmap;
-        _fallbackMatch = matched;
+        _fallbackMatch = preMatch;
         _usedFallback = false;
         _showReviewedAlternative = false;
         _noticeMessage = null;
       });
     } catch (error) {
+      await minDelayFuture;
       if (_isInactive) return;
       _breathingController.stop();
 
@@ -218,16 +295,14 @@ class _AiGeneratingScreenState extends ConsumerState<AiGeneratingScreen>
         return;
       }
 
-      final templates = await templatesFuture;
-      if (_isInactive) return;
-
-      final matcher = ref.read(fallbackMatcherProvider);
-      final fallback = matcher.matchOrDefault(
-        widget.request.prompt,
-        templates,
-        experienceLevel: widget.request.experienceLevel,
-        dailyAvailableMinutes: widget.request.dailyAvailableMinutes,
-      );
+      final fallback = preMatch.hasMatch
+          ? preMatch
+          : matcher.matchOrDefault(
+              widget.request.prompt,
+              templates,
+              experienceLevel: widget.request.experienceLevel,
+              dailyAvailableMinutes: widget.request.dailyAvailableMinutes,
+            );
 
       if (!fallback.hasMatch) {
         setState(() {
@@ -263,7 +338,7 @@ class _AiGeneratingScreenState extends ConsumerState<AiGeneratingScreen>
     return 'AI is currently offline or unavailable. Matched our closest reviewed BloomPath template ($confidencePct% match).';
   }
 
-  void _retryGeneration() {
+  void _retryGeneration({bool forceLiveAi = false}) {
     if (_isInactive) return;
     _breathingController.repeat(reverse: true);
     setState(() {
@@ -271,7 +346,7 @@ class _AiGeneratingScreenState extends ConsumerState<AiGeneratingScreen>
       _noticeMessage = null;
       _safetyMessage = null;
     });
-    Future<void>.microtask(_runGeneration);
+    Future<void>.microtask(() => _runGeneration(forceLiveAi: forceLiveAi));
   }
 
   Roadmap? get _activeRoadmap {
@@ -560,7 +635,7 @@ class _AiGeneratingScreenState extends ConsumerState<AiGeneratingScreen>
             children: [
               if (_usedFallback) ...[
                 OutlinedButton.icon(
-                  onPressed: _retryGeneration,
+                  onPressed: () => _retryGeneration(forceLiveAi: true),
                   icon: const Icon(Icons.refresh_rounded),
                   label: const Text('Retry AI'),
                 ),
