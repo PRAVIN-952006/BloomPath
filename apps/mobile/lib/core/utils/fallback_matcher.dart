@@ -310,8 +310,10 @@ class FallbackMatcher {
     final normalized = prompt
         .toLowerCase()
         .replaceAllMapped(
-          RegExp(r'\b([1-9]|1[0-2]):00\s*(am|pm)\b'),
-          (m) => '${m.group(1)} ${m.group(2)}',
+          RegExp(
+            r'\b([1-9]|1[0-2])\s*(?::00\s*)?(a\.m\.|p\.m\.|am|pm)(?![a-z0-9])',
+          ),
+          (m) => '${m.group(1)} ${m.group(2)!.replaceAll('.', '')}',
         )
         .replaceAll(RegExp(r"['’]"), '')
         .replaceAll(RegExp(r'[^a-z0-9]+'), ' ')
@@ -357,12 +359,14 @@ class FallbackMatcher {
     List<Roadmap> templates, {
     String? experienceLevel,
     int? dailyAvailableMinutes,
+    String? environment,
   }) {
     final ranked = rankedMatches(
       prompt,
       templates,
       experienceLevel: experienceLevel,
       dailyAvailableMinutes: dailyAvailableMinutes,
+      environment: environment,
     );
     return ranked.isEmpty ? FallbackMatchResult.empty : ranked.first;
   }
@@ -373,6 +377,7 @@ class FallbackMatcher {
     List<Roadmap> templates, {
     String? experienceLevel,
     int? dailyAvailableMinutes,
+    String? environment,
   }) {
     if (templates.isEmpty) return const <FallbackMatchResult>[];
 
@@ -416,6 +421,7 @@ class FallbackMatcher {
         maxCategoryWeight: maxCategoryWeight,
         experienceLevel: experienceLevel,
         dailyAvailableMinutes: dailyAvailableMinutes,
+        environment: environment,
       );
       if (score > 0.0) {
         results.add(
@@ -440,6 +446,7 @@ class FallbackMatcher {
     List<Roadmap> templates, {
     String? experienceLevel,
     int? dailyAvailableMinutes,
+    String? environment,
   }) {
     if (templates.isEmpty) return FallbackMatchResult.empty;
 
@@ -448,6 +455,7 @@ class FallbackMatcher {
       templates,
       experienceLevel: experienceLevel,
       dailyAvailableMinutes: dailyAvailableMinutes,
+      environment: environment,
     );
     if (directMatch.hasMatch) return directMatch;
 
@@ -470,6 +478,7 @@ class FallbackMatcher {
     required double maxCategoryWeight,
     String? experienceLevel,
     int? dailyAvailableMinutes,
+    String? environment,
   }) {
     final categoryKey = roadmap.category.trim().toLowerCase();
     final categoryWeight = categoryScores[categoryKey] ?? 0.0;
@@ -528,6 +537,24 @@ class FallbackMatcher {
         if (avgMinutes <= dailyAvailableMinutes + 5) {
           boost += 0.03;
         }
+      }
+    }
+
+    if (environment != null && environment.trim().isNotEmpty) {
+      final env = environment.trim().toLowerCase();
+      final metaText =
+          '${roadmap.id} ${roadmap.title} ${roadmap.description} ${roadmap.targetAudience}'
+              .toLowerCase();
+      if (env == 'home_no_equipment' &&
+          (metaText.contains('bodyweight') ||
+              metaText.contains('home') ||
+              metaText.contains('no equipment'))) {
+        boost += 0.03;
+      } else if (env == 'gym' && metaText.contains('gym')) {
+        boost += 0.03;
+      } else if (env == 'home_basic_gear' &&
+          (metaText.contains('home') || metaText.contains('resistance'))) {
+        boost += 0.02;
       }
     }
 

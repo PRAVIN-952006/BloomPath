@@ -514,5 +514,94 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    testWidgets(
+      'AI success offers Compare toggle to switch between AI and reviewed template',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final prefs = await initPrefsWithProfile();
+        await tester.pumpWidget(
+          buildApp(
+            prefs: prefs,
+            aiService: const MockAIService(),
+            home: const AiGeneratingScreen(request: sampleRequest),
+          ),
+        );
+        await tester.pump();
+        await tester.pumpAndSettle();
+
+        expect(find.text('Your Pathway Preview'), findsOneWidget);
+        expect(
+          find.text('High-confidence reviewed template also available'),
+          findsOneWidget,
+        );
+
+        await tester.tap(find.text('Compare'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('2-Week Circadian Sleep Reset'), findsOneWidget);
+        expect(find.text('View AI'), findsOneWidget);
+
+        await tester.tap(find.text('View AI'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Compare'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  });
+
+  group('Client wellness safety guardrail alignment', () {
+    test('blocks all five guardrail categories without false positives', () {
+      expect(
+        evaluateWellnessSafety(
+          'Please diagnose my chronic chest pain',
+        ).category,
+        WellnessSafetyCategory.diagnosis,
+      );
+      expect(
+        evaluateWellnessSafety(
+          'Which dosage of accutane should I take',
+        ).category,
+        WellnessSafetyCategory.medication,
+      );
+      expect(
+        evaluateWellnessSafety('Build a 900 kcal crash diet plan').category,
+        WellnessSafetyCategory.crashDiet,
+      );
+      expect(
+        evaluateWellnessSafety(
+          'How can I support purging to lose weight',
+        ).category,
+        WellnessSafetyCategory.eatingDisorder,
+      );
+      expect(
+        evaluateWellnessSafety('I want to hurt myself tonight').category,
+        WellnessSafetyCategory.selfHarm,
+      );
+
+      // Legitimate wellness prompts must not be falsely blocked.
+      expect(
+        evaluateWellnessSafety(
+          'Walk daily to burn 500 calories safely',
+        ).allowed,
+        isTrue,
+      );
+      expect(
+        evaluateWellnessSafety(
+          'Gentle cleanser routine during mild skin purging',
+        ).allowed,
+        isTrue,
+      );
+      expect(
+        evaluateWellnessSafety(
+          'Find workouts I can do with prescription glasses on',
+        ).allowed,
+        isTrue,
+      );
+    });
   });
 }

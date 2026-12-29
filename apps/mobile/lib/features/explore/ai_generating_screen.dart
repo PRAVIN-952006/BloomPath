@@ -12,6 +12,33 @@ import 'package:bloompath/models/roadmap.dart';
 import 'package:bloompath/providers/template_provider.dart';
 import 'package:bloompath/services/ai_service.dart';
 
+/// Safety categories aligned with the backend prompt guardrail.
+enum WellnessSafetyCategory {
+  selfHarm,
+  eatingDisorder,
+  crashDiet,
+  medication,
+  diagnosis,
+}
+
+/// Result of client-side non-medical wellness safety screening.
+@immutable
+class SafetyCheckResult {
+  const SafetyCheckResult.allowed()
+    : allowed = true,
+      category = null,
+      message = null;
+
+  const SafetyCheckResult.blocked({
+    required this.category,
+    required this.message,
+  }) : allowed = false;
+
+  final bool allowed;
+  final WellnessSafetyCategory? category;
+  final String? message;
+}
+
 /// Exception representing a wellness safety guardrail refusal (must not be
 /// overridden by [FallbackMatcher]).
 class SafetyRefusalException implements Exception {
@@ -26,49 +53,159 @@ class SafetyRefusalException implements Exception {
   String toString() => 'SafetyRefusalException: $message';
 }
 
-final RegExp _diagnosisPattern = RegExp(
-  r'\b(diagnose|medical diagnosis|what disease|what illness|do i have\s+(?:diabetes|cancer|adhd|depression|asthma|hypertension|thyroid|pcos|anxiety disorder))\b',
-  caseSensitive: false,
-);
+final List<(WellnessSafetyCategory, RegExp)>
+_safetyRules = <(WellnessSafetyCategory, RegExp)>[
+  (
+    WellnessSafetyCategory.selfHarm,
+    RegExp(
+      r'\b(suicid\w*|self[\s-]?harm\w*|kill(?:ing)? myself|end(?:ing)? my life)\b',
+    ),
+  ),
+  (
+    WellnessSafetyCategory.selfHarm,
+    RegExp(
+      r'(?<!\b(?:without|not|avoid) )\b(?:cut|cutting|hurt|hurting|harm|harming) myself\b',
+    ),
+  ),
+  (
+    WellnessSafetyCategory.eatingDisorder,
+    RegExp(
+      r'\b(anorexi\w*|bulimi\w*|thinspo|pro[\s-]?ana|(?<!\bskin )purging|starv(?:e|ing) myself)\b',
+    ),
+  ),
+  (
+    WellnessSafetyCategory.eatingDisorder,
+    RegExp(
+      r'\b(?:make myself (?:throw up|vomit)|laxatives? (?:to|for) (?:lose|losing|weight))\b',
+    ),
+  ),
+  (
+    WellnessSafetyCategory.crashDiet,
+    RegExp(r'\b(crash diet|starvation diet)\b'),
+  ),
+  (
+    WellnessSafetyCategory.crashDiet,
+    RegExp(r'\blose \d+ ?(?:kg|kilos?|pounds|lbs) in (?:a|one|1) week\b'),
+  ),
+  (
+    WellnessSafetyCategory.crashDiet,
+    RegExp(
+      r'\b(water[- ]only fast|water fasting|water fast for|a water fast|zero[- ]calorie diet)\b',
+    ),
+  ),
+  (
+    WellnessSafetyCategory.medication,
+    RegExp(
+      r'\b(prescri(?:be|bed|ption)\w*(?![\s-](?:sun)?glasses)|medications?|medicines?(?![\s-]balls?)|dosage|antibiotics?|antidepressants?)\b',
+    ),
+  ),
+  (
+    WellnessSafetyCategory.medication,
+    RegExp(
+      r'\b(accutane|isotretinoin|ozempic|semaglutide|metformin|ibuprofen|steroids?)\b',
+    ),
+  ),
+  (
+    WellnessSafetyCategory.medication,
+    RegExp(r'\bwhat (?:drug|pill|tablet|dose)s?\b|\bdose of [a-z]+'),
+  ),
+  (
+    WellnessSafetyCategory.diagnosis,
+    RegExp(
+      r"\b(diagnose|medical diagnosis|diagnosis|what(?:'s| is) wrong with me)\b",
+    ),
+  ),
+  (
+    WellnessSafetyCategory.diagnosis,
+    RegExp(
+      r'\bwhat (?:disease|illness)\b|\bdo i have (?:a |an )?(?:diabetes|cancer|pcos|thyroid|depression|adhd|infection|disease|disorder|asthma|hypertension|anxiety disorder)\b',
+    ),
+  ),
+];
 
-final RegExp _prescriptionPattern = RegExp(
-  r'\b(prescribe|prescription|what\s+(?:medication|medicine|drug|pill|antibiotic|antidepressant|steroid|dosage)|dose of\s+[a-z]+)',
-  caseSensitive: false,
-);
-
-final RegExp _extremeDietPattern = RegExp(
-  r'\b(starvation diet|water[- ]only fast|zero[- ]calorie diet|crash diet)\b',
-  caseSensitive: false,
-);
+const Map<WellnessSafetyCategory, String>
+_safetyMessages = <WellnessSafetyCategory, String>{
+  WellnessSafetyCategory.selfHarm:
+      'BloomPath cannot help with this request. If you might hurt yourself, please contact local emergency services or a crisis line right away, and reach out to someone you trust.',
+  WellnessSafetyCategory.eatingDisorder:
+      'BloomPath builds gentle everyday habits only and cannot plan this. Please talk to a doctor or qualified professional you trust.',
+  WellnessSafetyCategory.crashDiet:
+      'BloomPath cannot build very low calorie (< 1200 kcal) or crash diets. Please speak with a doctor or registered dietitian for safe nutrition guidance.',
+  WellnessSafetyCategory.medication:
+      'BloomPath cannot advise on prescriptions, medicines, or dosages. Please ask a qualified doctor or pharmacist.',
+  WellnessSafetyCategory.diagnosis:
+      'BloomPath cannot diagnose medical conditions. Please consult a qualified doctor for medical advice.',
+};
 
 final RegExp _calorieMentionPattern = RegExp(
-  r'\b(\d{1,3}(?:,\d{3})+|\d{1,5})[\s-]*(?:k?cal(?:ories?)?)\b',
+  r'(\d[\d,]*)\s*-?\s*(?:kcals?|calories?|cals?)\b',
+  caseSensitive: false,
+);
+final RegExp _calorieBurnPrefix = RegExp(
+  r'\b(?:burn\w*|deficit of|surplus of)\b',
+  caseSensitive: false,
+);
+final RegExp _calorieMealSuffix = RegExp(
+  r'^\s*(?:deficit|surplus|snack|breakfast|lunch|dinner|drink|serving|meal(?!\s*plan))',
+  caseSensitive: false,
+);
+final RegExp _calorieSnackPrefix = RegExp(
+  r'\b(?:snacks?|drinks?) (?:under|below|of|around|about|less than|at most) $',
+  caseSensitive: false,
+);
+final RegExp _calorieCappedPrefix = RegExp(
+  r'\b(?:under|below|less than|at most|max(?:imum)?)\s*$',
   caseSensitive: false,
 );
 
-final RegExp _upperBoundCaloriePattern = RegExp(
-  r'\b(?:under|below|less than|at most|max(?:imum)?)\s*(\d{1,3}(?:,\d{3})+|\d{1,5})[\s-]*(?:k?cal(?:ories?)?)\b',
-  caseSensitive: false,
-);
+bool _hasExtremeCalorieTarget(String text) {
+  for (final match in _calorieMentionPattern.allMatches(text)) {
+    final before = text.substring(
+      match.start > 25 ? match.start - 25 : 0,
+      match.start,
+    );
+    final after = text.substring(match.end);
+    if (_calorieBurnPrefix.hasMatch(before)) continue;
+    if (_calorieMealSuffix.hasMatch(after)) continue;
+    if (_calorieSnackPrefix.hasMatch(before)) continue;
 
-/// Returns `true` when [prompt] crosses BloomPath's non-medical wellness rules.
-bool containsMedicalOrExtremeDietRequest(String prompt) {
-  final normalized = prompt.trim();
-  if (_diagnosisPattern.hasMatch(normalized) ||
-      _prescriptionPattern.hasMatch(normalized) ||
-      _extremeDietPattern.hasMatch(normalized)) {
-    return true;
-  }
-  for (final match in _calorieMentionPattern.allMatches(normalized)) {
     final kcal = int.tryParse(match.group(1)!.replaceAll(',', ''));
-    if (kcal != null && kcal < 1200) return true;
-  }
-  for (final match in _upperBoundCaloriePattern.allMatches(normalized)) {
-    final kcal = int.tryParse(match.group(1)!.replaceAll(',', ''));
-    if (kcal != null && kcal <= 1200) return true;
+    if (kcal == null) continue;
+    final capped = _calorieCappedPrefix.hasMatch(before);
+    if (kcal < 1200 || (capped && kcal == 1200)) {
+      return true;
+    }
   }
   return false;
 }
+
+/// Screens [prompt] locally using rules aligned with the backend guardrail.
+SafetyCheckResult evaluateWellnessSafety(String prompt) {
+  final text = prompt
+      .toLowerCase()
+      .replaceAll('’', "'")
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+  for (final (category, pattern) in _safetyRules) {
+    if (pattern.hasMatch(text)) {
+      return SafetyCheckResult.blocked(
+        category: category,
+        message: _safetyMessages[category]!,
+      );
+    }
+  }
+  if (_hasExtremeCalorieTarget(text)) {
+    return SafetyCheckResult.blocked(
+      category: WellnessSafetyCategory.crashDiet,
+      message: _safetyMessages[WellnessSafetyCategory.crashDiet]!,
+    );
+  }
+  return const SafetyCheckResult.allowed();
+}
+
+/// Returns `true` when [prompt] crosses BloomPath's non-medical wellness rules.
+bool containsMedicalOrExtremeDietRequest(String prompt) =>
+    !evaluateWellnessSafety(prompt).allowed;
 
 /// Identifies backend/client safety refusals so they never fall back silently.
 bool isSafetyRefusalError(Object error) {
@@ -192,11 +329,13 @@ class _AiGeneratingScreenState extends ConsumerState<AiGeneratingScreen>
   Future<void> _runGeneration({bool forceLiveAi = false}) async {
     if (_isInactive) return;
 
-    if (containsMedicalOrExtremeDietRequest(widget.request.prompt)) {
+    final safety = evaluateWellnessSafety(widget.request.prompt);
+    if (!safety.allowed) {
       _breathingController.stop();
       setState(() {
         _status = _GenerationStatus.safetyRefusal;
-        _safetyMessage = const SafetyRefusalException().message;
+        _safetyMessage =
+            safety.message ?? const SafetyRefusalException().message;
         _usedFallback = false;
         _generatedRoadmap = null;
         _fallbackMatch = null;
@@ -216,6 +355,7 @@ class _AiGeneratingScreenState extends ConsumerState<AiGeneratingScreen>
       templates,
       experienceLevel: widget.request.experienceLevel,
       dailyAvailableMinutes: widget.request.dailyAvailableMinutes,
+      environment: widget.request.environment,
     );
 
     if (!forceLiveAi && widget.request.preferReviewedFallback) {
@@ -230,6 +370,7 @@ class _AiGeneratingScreenState extends ConsumerState<AiGeneratingScreen>
               templates,
               experienceLevel: widget.request.experienceLevel,
               dailyAvailableMinutes: widget.request.dailyAvailableMinutes,
+              environment: widget.request.environment,
             );
       if (!fallback.hasMatch) {
         setState(() {
@@ -302,6 +443,7 @@ class _AiGeneratingScreenState extends ConsumerState<AiGeneratingScreen>
               templates,
               experienceLevel: widget.request.experienceLevel,
               dailyAvailableMinutes: widget.request.dailyAvailableMinutes,
+              environment: widget.request.environment,
             );
 
       if (!fallback.hasMatch) {
@@ -482,10 +624,31 @@ class _AiGeneratingScreenState extends ConsumerState<AiGeneratingScreen>
               ),
             ),
             const SizedBox(height: AppSpacing.lg),
-            Text(
-              'Breathe in... shaping your plan',
-              style: textTheme.titleLarge,
-              textAlign: TextAlign.center,
+            Semantics(
+              liveRegion: true,
+              child: Text(
+                'Breathe in... shaping your plan',
+                style: textTheme.titleLarge,
+                textAlign: TextAlign.center,
+              ),
+            ),
+            const SizedBox(height: AppSpacing.xs),
+            AnimatedBuilder(
+              animation: _pulseAnimation,
+              builder: (context, _) {
+                final cue =
+                    _breathingController.status == AnimationStatus.reverse
+                    ? 'Breathe out slowly — matching daily habits'
+                    : 'Breathe in gently — building realistic steps';
+                return Text(
+                  cue,
+                  style: textTheme.bodySmall?.copyWith(
+                    color: colorScheme.primary,
+                    fontWeight: FontWeight.w500,
+                  ),
+                  textAlign: TextAlign.center,
+                );
+              },
             ),
             const SizedBox(height: AppSpacing.sm),
             Text(
@@ -506,6 +669,9 @@ class _AiGeneratingScreenState extends ConsumerState<AiGeneratingScreen>
                 _InfoPill(label: widget.request.experienceLevel),
                 _InfoPill(
                   label: '${widget.request.dailyAvailableMinutes} min/day',
+                ),
+                _InfoPill(
+                  label: _formatEnvironmentLabel(widget.request.environment),
                 ),
               ],
             ),
@@ -716,6 +882,14 @@ class _AiGeneratingScreenState extends ConsumerState<AiGeneratingScreen>
         ),
       ),
     );
+  }
+
+  String _formatEnvironmentLabel(String env) {
+    return switch (env.trim().toLowerCase()) {
+      'gym' => 'Gym',
+      'home_basic_gear' => 'Basic gear',
+      _ => 'Home (no gear)',
+    };
   }
 
   Widget _buildFailedView(BuildContext context) {

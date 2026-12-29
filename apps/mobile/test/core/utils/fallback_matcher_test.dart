@@ -290,6 +290,13 @@ void main() {
       expect(clockResult.template?.id, 'sleep-circadian-reset-v1');
       expect(clockResult.matchedTokens, contains('3 am'));
 
+      final dotNotation = matcher.match(
+        'Wide awake at 3 a.m. every night',
+        _templates,
+      );
+      expect(dotNotation.template?.id, 'sleep-circadian-reset-v1');
+      expect(dotNotation.matchedTokens, contains('3 am'));
+
       final ranked = matcher.rankedMatches(
         'Need cardio and yoga workout to build strength',
         _templates,
@@ -301,6 +308,37 @@ void main() {
         greaterThanOrEqualTo(ranked[1].confidence),
       );
       expect(ranked.first.template?.id, 'fitness-beginner-bodyweight-v1');
+    });
+
+    test('uses environment preference as a gentle tie-breaker', () {
+      final gymTemplates = <Roadmap>[
+        _template(
+          id: 'fitness-home-bodyweight-v1',
+          title: 'Home Bodyweight Strength',
+          category: 'fitness',
+          description: 'No equipment home workout.',
+        ),
+        _template(
+          id: 'fitness-gym-strength-v1',
+          title: 'Gym Barbell Strength',
+          category: 'fitness',
+          description: 'Structured gym workout routine.',
+        ),
+      ];
+
+      final homeMatch = matcher.match(
+        'Build daily fitness and strength',
+        gymTemplates,
+        environment: 'home_no_equipment',
+      );
+      expect(homeMatch.template?.id, 'fitness-home-bodyweight-v1');
+
+      final gymMatch = matcher.match(
+        'Build daily fitness and strength',
+        gymTemplates,
+        environment: 'gym',
+      );
+      expect(gymMatch.template?.id, 'fitness-gym-strength-v1');
     });
 
     test('always keeps confidence within [0.0, 1.0]', () {
