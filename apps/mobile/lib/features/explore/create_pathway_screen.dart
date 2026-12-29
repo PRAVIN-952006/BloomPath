@@ -96,6 +96,7 @@ class _CreatePathwayScreenState extends ConsumerState<CreatePathwayScreen> {
   late String _environment;
   bool _preferReviewedFallback = false;
   bool _hasEditedPreferences = false;
+  bool _submittedOnce = false;
   String? _syncedProfileKey;
 
   @override
@@ -162,6 +163,7 @@ class _CreatePathwayScreenState extends ConsumerState<CreatePathwayScreen> {
   }
 
   Future<void> _submit() async {
+    setState(() => _submittedOnce = true);
     final isValid = _formKey.currentState?.validate() ?? false;
     if (!isValid) return;
 
@@ -211,6 +213,9 @@ class _CreatePathwayScreenState extends ConsumerState<CreatePathwayScreen> {
       body: SafeArea(
         child: Form(
           key: _formKey,
+          autovalidateMode: _submittedOnce
+              ? AutovalidateMode.onUserInteraction
+              : AutovalidateMode.disabled,
           child: SingleChildScrollView(
             padding: AppSpacing.screenPadding,
             child: Column(
@@ -228,31 +233,35 @@ class _CreatePathwayScreenState extends ConsumerState<CreatePathwayScreen> {
                   ),
                 ),
                 const SizedBox(height: AppSpacing.md),
-                TextFormField(
-                  key: const Key('custom_pathway_prompt_field'),
-                  controller: _promptController,
-                  minLines: 3,
-                  maxLines: 5,
-                  maxLength: CreatePathwayScreen.maxPromptLength,
-                  textCapitalization: TextCapitalization.sentences,
-                  validator: _validatePrompt,
-                  onChanged: (_) => setState(() {}),
-                  decoration: InputDecoration(
-                    hintText:
-                        'e.g. I keep waking up at 3 am and want a calmer wind-down before bed',
-                    errorMaxLines: 2,
-                    counterText:
-                        '$trimmedLen / ${CreatePathwayScreen.maxPromptLength}',
-                    suffixIcon: _promptController.text.isNotEmpty
-                        ? IconButton(
-                            tooltip: 'Clear goal',
-                            icon: const Icon(Icons.clear_rounded),
-                            onPressed: () {
-                              _promptController.clear();
-                              setState(() {});
-                            },
-                          )
-                        : null,
+                Semantics(
+                  label: 'Goal prompt input',
+                  child: TextFormField(
+                    key: const Key('custom_pathway_prompt_field'),
+                    controller: _promptController,
+                    minLines: 3,
+                    maxLines: 5,
+                    maxLength: CreatePathwayScreen.maxPromptLength,
+                    textCapitalization: TextCapitalization.sentences,
+                    validator: _validatePrompt,
+                    onChanged: (_) => setState(() {}),
+                    decoration: InputDecoration(
+                      hintText:
+                          'e.g. I keep waking up at 3 am and want a calmer wind-down before bed',
+                      errorMaxLines: 2,
+                      counterText:
+                          '$trimmedLen / ${CreatePathwayScreen.maxPromptLength}',
+                      suffixIcon: _promptController.text.isNotEmpty
+                          ? IconButton(
+                              key: const Key('clear_prompt_button'),
+                              tooltip: 'Clear goal',
+                              icon: const Icon(Icons.clear_rounded),
+                              onPressed: () {
+                                _promptController.clear();
+                                setState(() {});
+                              },
+                            )
+                          : null,
+                    ),
                   ),
                 ),
                 const SizedBox(height: AppSpacing.md),
@@ -301,12 +310,30 @@ class _CreatePathwayScreenState extends ConsumerState<CreatePathwayScreen> {
                                 ),
                               ),
                             ),
-                            Text(
-                              'Optional',
-                              style: textTheme.labelSmall?.copyWith(
-                                color: colorScheme.onSurfaceVariant,
+                            if (_hasEditedPreferences)
+                              TextButton(
+                                key: const Key('reset_preferences_button'),
+                                style: TextButton.styleFrom(
+                                  visualDensity: VisualDensity.compact,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: AppSpacing.sm,
+                                  ),
+                                ),
+                                onPressed: () {
+                                  setState(() {
+                                    _hasEditedPreferences = false;
+                                    _applyProfileDefaults(profile);
+                                  });
+                                },
+                                child: const Text('Reset'),
+                              )
+                            else
+                              Text(
+                                'Optional',
+                                style: textTheme.labelSmall?.copyWith(
+                                  color: colorScheme.onSurfaceVariant,
+                                ),
                               ),
-                            ),
                           ],
                         ),
                         const SizedBox(height: AppSpacing.xs),

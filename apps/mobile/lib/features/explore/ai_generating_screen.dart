@@ -244,10 +244,12 @@ class AiGeneratingScreen extends ConsumerStatefulWidget {
     super.key,
     required this.request,
     this.minimumLoadingDuration = const Duration(milliseconds: 900),
+    this.generationTimeout = const Duration(seconds: 25),
   });
 
   final PathwayGenerationRequest request;
   final Duration minimumLoadingDuration;
+  final Duration generationTimeout;
 
   @override
   ConsumerState<AiGeneratingScreen> createState() => _AiGeneratingScreenState();
@@ -349,6 +351,28 @@ class _AiGeneratingScreenState extends ConsumerState<AiGeneratingScreen>
     });
   }
 
+  static const String _defaultWellnessDisclaimer =
+      'This plan provides general daily wellness guidance only and is not medical advice.';
+
+  Roadmap? _validateAndNormalizeRoadmap(Roadmap roadmap) {
+    final hasTasks = roadmap.phases.any((phase) => phase.tasks.isNotEmpty);
+    if (roadmap.title.trim().isEmpty || roadmap.phases.isEmpty || !hasTasks) {
+      return null;
+    }
+    final safetyCheck = evaluateWellnessSafety(
+      '${roadmap.title} ${roadmap.description}',
+    );
+    if (!safetyCheck.allowed) {
+      throw SafetyRefusalException(
+        safetyCheck.message ?? const SafetyRefusalException().message,
+      );
+    }
+    if (roadmap.safetyDisclaimer.trim().isEmpty) {
+      return roadmap.copyWith(safetyDisclaimer: _defaultWellnessDisclaimer);
+    }
+    return roadmap;
+  }
+
   Future<void> _runGeneration({bool forceLiveAi = false}) async {
     final int epoch = ++_generationEpoch;
     bool isStale() => _isInactive || epoch != _generationEpoch;
@@ -406,15 +430,21 @@ class _AiGeneratingScreenState extends ConsumerState<AiGeneratingScreen>
     }
 
     try {
-      final roadmap = await ref
+      final rawRoadmap = await ref
           .read(aiServiceProvider)
           .generateRoadmap(
             goal: widget.request.prompt,
             category: preMatch.primaryCategory,
             durationWeeks: widget.request.durationWeeks,
-          );
+          )
+          .timeout(widget.generationTimeout);
       await minDelayFuture;
       if (isStale()) return;
+
+      final roadmap = _validateAndNormalizeRoadmap(rawRoadmap);
+      if (roadmap == null) {
+        throw const FormatException('Invalid roadmap returned by AI service.');
+      }
 
       _breathingController.stop();
       setState(() {
@@ -461,11 +491,15 @@ class _AiGeneratingScreenState extends ConsumerState<AiGeneratingScreen>
   String _buildFallbackNotice(Object error, FallbackMatchResult fallback) {
     final lower = error.toString().toLowerCase();
     final confidencePct = (fallback.confidence * 100).round();
+    final isTimeout = error is TimeoutException || lower.contains('timeout');
     final isRateLimited =
         lower.contains('429') ||
         lower.contains('resource-exhausted') ||
         lower.contains('rate');
 
+    if (isTimeout) {
+      return 'AI took too long to respond. Showing our closest reviewed BloomPath template ($confidencePct% match).';
+    }
     if (isRateLimited) {
       return 'AI is busy right now (rate-limited). Showing our closest reviewed BloomPath template ($confidencePct% match).';
     }
@@ -758,7 +792,7 @@ class _AiGeneratingScreenState extends ConsumerState<AiGeneratingScreen>
                           child: Text(
                             _showReviewedAlternative
                                 ? 'Viewing reviewed template (${(_fallbackMatch!.confidence * 100).round()}% match)'
-                                : 'High-confidence reviewed template also available',
+                                : 'Reviewed match: ${_fallbackMatch!.template!.title} (${(_fallbackMatch!.confidence * 100).round()}%)',
                             style: textTheme.labelMedium,
                           ),
                         ),

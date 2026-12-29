@@ -527,8 +527,15 @@ class FallbackMatcher {
     final titleWords = _extractSearchWords(
       '${roadmap.title} ${roadmap.id.replaceAll('-', ' ')}',
     );
+    final phaseText = roadmap.phases
+        .map(
+          (phase) =>
+              '${phase.title} ${phase.tasks.map((task) => task.title).join(' ')}',
+        )
+        .join(' ');
+    final milestoneText = roadmap.milestones.map((m) => m.title).join(' ');
     final bodyWords = _extractSearchWords(
-      '${roadmap.description} ${roadmap.targetAudience}',
+      '${roadmap.description} ${roadmap.targetAudience} $phaseText $milestoneText',
     );
 
     var titleHits = 0;

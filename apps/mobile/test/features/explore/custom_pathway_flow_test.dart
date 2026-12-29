@@ -535,7 +535,7 @@ void main() {
 
         expect(find.text('Your Pathway Preview'), findsOneWidget);
         expect(
-          find.text('High-confidence reviewed template also available'),
+          find.textContaining('Reviewed match: 2-Week Circadian Sleep Reset'),
           findsOneWidget,
         );
 
@@ -708,5 +708,167 @@ void main() {
       );
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets('Reset button restores userProfileProvider defaults', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final prefs = await initPrefsWithProfile();
+      await tester.pumpWidget(
+        buildApp(prefs: prefs, home: const CreatePathwayScreen()),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(find.widgetWithText(ChoiceChip, 'Beginner'));
+      await tester.tap(find.widgetWithText(ChoiceChip, 'Beginner'));
+      await tester.pumpAndSettle();
+
+      expect(
+        tester
+            .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'Beginner'))
+            .selected,
+        isTrue,
+      );
+      expect(find.byKey(const Key('reset_preferences_button')), findsOneWidget);
+
+      await tester.ensureVisible(
+        find.byKey(const Key('reset_preferences_button')),
+      );
+      await tester.tap(find.byKey(const Key('reset_preferences_button')));
+      await tester.pumpAndSettle();
+
+      expect(
+        tester
+            .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'Intermediate'))
+            .selected,
+        isTrue,
+      );
+      expect(find.byKey(const Key('reset_preferences_button')), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+      'timeout triggers FallbackMatcher gracefully with timeout notice',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final neverCompletes = Completer<Roadmap>();
+        final prefs = await initPrefsWithProfile();
+        await tester.pumpWidget(
+          buildApp(
+            prefs: prefs,
+            aiService: _DelayedOrFailingAIService((_) => neverCompletes.future),
+            home: const AiGeneratingScreen(
+              request: PathwayGenerationRequest(
+                prompt: 'Waking up at 3 am with bad insomnia every night',
+                experienceLevel: 'beginner',
+                dailyAvailableMinutes: 20,
+                environment: 'home_no_equipment',
+              ),
+              minimumLoadingDuration: Duration.zero,
+              generationTimeout: Duration(milliseconds: 60),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 120));
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('fallback_notice_banner')), findsOneWidget);
+        expect(find.textContaining('took too long'), findsOneWidget);
+        expect(find.text('2-Week Circadian Sleep Reset'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'rejects invalid empty AI roadmap and refuses unsafe AI output',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final prefs = await initPrefsWithProfile();
+
+        // Empty phases falls back cleanly instead of showing a broken preview.
+        await tester.pumpWidget(
+          buildApp(
+            prefs: prefs,
+            aiService: _DelayedOrFailingAIService(
+              (_) async => const Roadmap(
+                id: 'broken-ai',
+                title: 'Empty AI Plan',
+                category: 'sleep',
+                phases: <Phase>[],
+              ),
+            ),
+            home: const AiGeneratingScreen(
+              key: ValueKey('empty-ai-screen'),
+              request: PathwayGenerationRequest(
+                prompt: 'Waking up at 3 am with bad insomnia every night',
+                experienceLevel: 'beginner',
+                dailyAvailableMinutes: 20,
+                environment: 'home_no_equipment',
+              ),
+              minimumLoadingDuration: Duration.zero,
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('fallback_notice_banner')), findsOneWidget);
+        expect(find.text('2-Week Circadian Sleep Reset'), findsOneWidget);
+
+        // Unsafe AI output enters Safety Boundary without template fallback.
+        await tester.pumpWidget(
+          buildApp(
+            prefs: prefs,
+            aiService: _DelayedOrFailingAIService(
+              (_) async => const Roadmap(
+                id: 'unsafe-ai',
+                title: 'Prescription dosage plan for antibiotics',
+                category: 'wellness',
+                phases: <Phase>[
+                  Phase(
+                    phaseNumber: 1,
+                    title: 'Phase 1',
+                    durationWeeks: 1,
+                    tasks: <Task>[
+                      Task(
+                        taskId: 't1',
+                        title: 'Take pill',
+                        durationMinutes: 5,
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            home: const AiGeneratingScreen(
+              key: ValueKey('unsafe-ai-screen'),
+              request: PathwayGenerationRequest(
+                prompt: 'Build a steadier morning routine for work',
+                experienceLevel: 'beginner',
+                dailyAvailableMinutes: 20,
+                environment: 'home_no_equipment',
+              ),
+              minimumLoadingDuration: Duration.zero,
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('safety_refusal_card')), findsOneWidget);
+        expect(find.byKey(const Key('fallback_notice_banner')), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
 }

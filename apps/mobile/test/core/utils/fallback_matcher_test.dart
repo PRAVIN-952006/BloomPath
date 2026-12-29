@@ -305,6 +305,39 @@ void main() {
       expect(screenTime.template?.id, 'eyecare-screen-break-reset-v1');
     });
 
+    test('matches keywords inside template phase and task titles', () {
+      final wellnessOnly = <Roadmap>[
+        Roadmap(
+          id: 'wellness-eye-comfort-v1',
+          title: 'Daily Comfort Habit',
+          category: 'wellness',
+          description: 'Gentle breaks during long laptop sessions.',
+          estimatedDurationWeeks: 2,
+          phases: const <Phase>[
+            Phase(
+              phaseNumber: 1,
+              title: 'Morning Eye Hydration',
+              durationWeeks: 1,
+              tasks: <Task>[
+                Task(
+                  taskId: 't1',
+                  title: '20-20-20 Screen Break Blinking',
+                  durationMinutes: 5,
+                ),
+              ],
+            ),
+          ],
+        ),
+      ];
+
+      final match = matcher.match(
+        'Screen break for tired blinking eyes',
+        wellnessOnly,
+      );
+      expect(match.hasMatch, isTrue);
+      expect(match.template?.id, 'wellness-eye-comfort-v1');
+    });
+
     test(
       'matchOrDefault returns general wellness template on unknown text',
       () {
