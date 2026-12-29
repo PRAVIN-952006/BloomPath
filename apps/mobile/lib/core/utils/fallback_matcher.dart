@@ -1,0 +1,529 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import 'package:bloompath/models/roadmap.dart';
+
+/// Output from matching a natural-language goal prompt against curated templates.
+@immutable
+class FallbackMatchResult {
+  const FallbackMatchResult({
+    required this.template,
+    required this.confidence,
+    this.matchedCategories = const <String>[],
+    this.matchedTokens = const <String>[],
+  });
+
+  static const FallbackMatchResult empty = FallbackMatchResult(
+    template: null,
+    confidence: 0.0,
+  );
+
+  final Roadmap? template;
+  final double confidence;
+  final List<String> matchedCategories;
+  final List<String> matchedTokens;
+
+  bool get hasMatch => template != null;
+
+  bool get isHighConfidence =>
+      hasMatch && confidence >= FallbackMatcher.highConfidenceThreshold;
+}
+
+/// Tokenizes user prompts and ranks bundled curated [Roadmap] templates using
+/// wellness synonym mapping and lexical overlap.
+class FallbackMatcher {
+  const FallbackMatcher();
+
+  static const double highConfidenceThreshold = 0.65;
+
+  static const Set<String> _stopWords = <String>{
+    'a',
+    'an',
+    'and',
+    'are',
+    'as',
+    'at',
+    'be',
+    'but',
+    'by',
+    'can',
+    'do',
+    'for',
+    'from',
+    'get',
+    'have',
+    'help',
+    'how',
+    'i',
+    'in',
+    'into',
+    'is',
+    'it',
+    'just',
+    'make',
+    'me',
+    'more',
+    'my',
+    'need',
+    'of',
+    'on',
+    'or',
+    'our',
+    'plan',
+    'routine',
+    'so',
+    'start',
+    'that',
+    'the',
+    'this',
+    'to',
+    'up',
+    'want',
+    'way',
+    'with',
+    'you',
+    'your',
+  };
+
+  /// Multi-word phrases checked before single-token normalization.
+  static const Map<String, String> _phraseCategories = <String, String>{
+    '3 am': 'sleep',
+    '3am': 'sleep',
+    '2 am': 'sleep',
+    '4 am': 'sleep',
+    'late night': 'sleep',
+    'wake up': 'sleep',
+    'fall asleep': 'sleep',
+    'wind down': 'sleep',
+    'lower back': 'ergonomics',
+    'neck pain': 'ergonomics',
+    'back pain': 'ergonomics',
+    'sitting all day': 'ergonomics',
+    'eye strain': 'eyecare',
+    'blue light': 'eyecare',
+    'screen break': 'eyecare',
+    'dry eyes': 'eyecare',
+    'drink water': 'hydration',
+    'dry skin': 'skincare',
+    'oily skin': 'skincare',
+    'dry scalp': 'haircare',
+    'hair fall': 'haircare',
+    'balanced meal': 'nutrition',
+    'balanced meals': 'nutrition',
+    'hostel food': 'nutrition',
+    'healthy eating': 'nutrition',
+    'couch to 5k': 'fitness',
+    'body weight': 'fitness',
+    'stress relief': 'mental',
+    'deep breath': 'mental',
+    'deep breathing': 'mental',
+  };
+
+  static const Map<String, String> _tokenCategories = <String, String>{
+    // Sleep
+    'sleep': 'sleep',
+    'insomnia': 'sleep',
+    'bedtime': 'sleep',
+    'bed': 'sleep',
+    'midnight': 'sleep',
+    'circadian': 'sleep',
+    'nap': 'sleep',
+    'rest': 'sleep',
+    'tired': 'sleep',
+    'groggy': 'sleep',
+    'snooze': 'sleep',
+    'oversleep': 'sleep',
+    'sleepless': 'sleep',
+    'night': 'sleep',
+    'melatonin': 'sleep',
+
+    // Skincare
+    'skin': 'skincare',
+    'skincare': 'skincare',
+    'pimple': 'skincare',
+    'pimples': 'skincare',
+    'acne': 'skincare',
+    'breakout': 'skincare',
+    'breakouts': 'skincare',
+    'blemish': 'skincare',
+    'cleanser': 'skincare',
+    'moisturizer': 'skincare',
+    'sunscreen': 'skincare',
+    'spf': 'skincare',
+    'pore': 'skincare',
+    'pores': 'skincare',
+    'blackhead': 'skincare',
+    'blackheads': 'skincare',
+    'glow': 'skincare',
+
+    // Fitness
+    'fitness': 'fitness',
+    'fit': 'fitness',
+    'workout': 'fitness',
+    'workouts': 'fitness',
+    'gym': 'fitness',
+    'exercise': 'fitness',
+    'exercises': 'fitness',
+    'strength': 'fitness',
+    'muscle': 'fitness',
+    'cardio': 'fitness',
+    'run': 'fitness',
+    'running': 'fitness',
+    'jog': 'fitness',
+    'jogging': 'fitness',
+    '5k': 'fitness',
+    'stretch': 'fitness',
+    'stretching': 'fitness',
+    'mobility': 'fitness',
+    'bodyweight': 'fitness',
+    'pushup': 'fitness',
+    'pushups': 'fitness',
+    'plank': 'fitness',
+    'squat': 'fitness',
+    'squats': 'fitness',
+    'walk': 'fitness',
+    'walking': 'fitness',
+    'steps': 'fitness',
+    'stamina': 'fitness',
+
+    // Study
+    'study': 'study',
+    'studying': 'study',
+    'focus': 'study',
+    'exam': 'study',
+    'exams': 'study',
+    'revision': 'study',
+    'revise': 'study',
+    'homework': 'study',
+    'assignment': 'study',
+    'assignments': 'study',
+    'lecture': 'study',
+    'pomodoro': 'study',
+    'procrastinate': 'study',
+    'procrastination': 'study',
+    'concentration': 'study',
+    'concentrate': 'study',
+    'semester': 'study',
+
+    // Ergonomics
+    'ergonomics': 'ergonomics',
+    'ergonomic': 'ergonomics',
+    'neck': 'ergonomics',
+    'desk': 'ergonomics',
+    'posture': 'ergonomics',
+    'spine': 'ergonomics',
+    'slouch': 'ergonomics',
+    'slouching': 'ergonomics',
+    'chair': 'ergonomics',
+    'sitting': 'ergonomics',
+    'shoulder': 'ergonomics',
+    'shoulders': 'ergonomics',
+    'wrist': 'ergonomics',
+    'stiff': 'ergonomics',
+    'stiffness': 'ergonomics',
+
+    // Hydration
+    'hydration': 'hydration',
+    'hydrate': 'hydration',
+    'hydrated': 'hydration',
+    'dehydrated': 'hydration',
+    'water': 'hydration',
+    'thirsty': 'hydration',
+    'bottle': 'hydration',
+    'fluid': 'hydration',
+    'fluids': 'hydration',
+
+    // Mental wellness
+    'mental': 'mental',
+    'stress': 'mental',
+    'stressed': 'mental',
+    'anxiety': 'mental',
+    'anxious': 'mental',
+    'overwhelmed': 'mental',
+    'calm': 'mental',
+    'breathe': 'mental',
+    'breathing': 'mental',
+    'mindful': 'mental',
+    'mindfulness': 'mental',
+    'journal': 'mental',
+    'journaling': 'mental',
+    'mood': 'mental',
+    'burnout': 'mental',
+    'meditate': 'mental',
+    'meditation': 'mental',
+
+    // Nutrition
+    'nutrition': 'nutrition',
+    'diet': 'nutrition',
+    'meal': 'nutrition',
+    'meals': 'nutrition',
+    'food': 'nutrition',
+    'hostel': 'nutrition',
+    'mess': 'nutrition',
+    'protein': 'nutrition',
+    'veggies': 'nutrition',
+    'vegetables': 'nutrition',
+    'breakfast': 'nutrition',
+    'lunch': 'nutrition',
+    'dinner': 'nutrition',
+    'junk': 'nutrition',
+    'eat': 'nutrition',
+    'eating': 'nutrition',
+
+    // Haircare
+    'hair': 'haircare',
+    'haircare': 'haircare',
+    'scalp': 'haircare',
+    'dandruff': 'haircare',
+    'hairfall': 'haircare',
+    'shampoo': 'haircare',
+    'conditioner': 'haircare',
+    'frizz': 'haircare',
+
+    // Eyecare
+    'eye': 'eyecare',
+    'eyes': 'eyecare',
+    'eyecare': 'eyecare',
+    'eyestrain': 'eyecare',
+    'screen': 'eyecare',
+    'screens': 'eyecare',
+    'laptop': 'eyecare',
+    'monitor': 'eyecare',
+    'blink': 'eyecare',
+    'blurry': 'eyecare',
+
+    // General wellness
+    'wellness': 'wellness',
+    'habit': 'wellness',
+    'habits': 'wellness',
+    'healthy': 'wellness',
+    'lifestyle': 'wellness',
+    'morning': 'wellness',
+    'energy': 'wellness',
+  };
+
+  /// Splits [prompt] into normalized meaningful lowercase tokens and known bigrams.
+  List<String> tokenize(String prompt) {
+    final normalized = prompt
+        .toLowerCase()
+        .replaceAll(RegExp(r"['’]"), '')
+        .replaceAll(RegExp(r'[^a-z0-9]+'), ' ')
+        .trim();
+    if (normalized.isEmpty) return const <String>[];
+
+    final rawTokens = normalized
+        .split(' ')
+        .where((token) => token.isNotEmpty)
+        .toList();
+
+    final seen = <String>{};
+    final tokens = <String>[];
+
+    void addToken(String value) {
+      if (value.isEmpty || _stopWords.contains(value)) return;
+      if (seen.add(value)) tokens.add(value);
+    }
+
+    for (var i = 0; i < rawTokens.length; i++) {
+      final current = rawTokens[i];
+      if (i + 1 < rawTokens.length) {
+        final bigram = '$current ${rawTokens[i + 1]}';
+        if (_phraseCategories.containsKey(bigram)) {
+          addToken(bigram);
+        }
+      }
+      addToken(current);
+      if (current.length > 4 && current.endsWith('s')) {
+        final singular = current.substring(0, current.length - 1);
+        if (_tokenCategories.containsKey(singular)) {
+          addToken(singular);
+        }
+      }
+    }
+
+    return tokens;
+  }
+
+  /// Finds the best matching curated template and confidence score (`0.0..1.0`).
+  FallbackMatchResult match(
+    String prompt,
+    List<Roadmap> templates, {
+    String? experienceLevel,
+    int? dailyAvailableMinutes,
+  }) {
+    if (templates.isEmpty) return FallbackMatchResult.empty;
+
+    final tokens = tokenize(prompt);
+    if (tokens.isEmpty) return FallbackMatchResult.empty;
+
+    final categoryScores = <String, double>{};
+    final matchedTokens = <String>[];
+
+    for (final token in tokens) {
+      final category = _phraseCategories[token] ?? _tokenCategories[token];
+      if (category != null) {
+        final weight = token.contains(' ') ? 1.5 : 1.0;
+        categoryScores.update(
+          category,
+          (value) => value + weight,
+          ifAbsent: () => weight,
+        );
+        matchedTokens.add(token);
+      }
+    }
+
+    final maxCategoryWeight = categoryScores.values.fold<double>(
+      0,
+      (best, value) => value > best ? value : best,
+    );
+
+    Roadmap? bestTemplate;
+    var bestScore = 0.0;
+
+    for (final roadmap in templates) {
+      final score = _scoreTemplate(
+        roadmap: roadmap,
+        tokens: tokens,
+        categoryScores: categoryScores,
+        maxCategoryWeight: maxCategoryWeight,
+        experienceLevel: experienceLevel,
+        dailyAvailableMinutes: dailyAvailableMinutes,
+      );
+      if (score > bestScore) {
+        bestScore = score;
+        bestTemplate = roadmap;
+      }
+    }
+
+    if (bestTemplate == null || bestScore <= 0.0) {
+      return FallbackMatchResult.empty;
+    }
+
+    final sortedCategories = categoryScores.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+
+    return FallbackMatchResult(
+      template: bestTemplate,
+      confidence: bestScore.clamp(0.0, 1.0),
+      matchedCategories: List<String>.unmodifiable(
+        sortedCategories.map((entry) => entry.key),
+      ),
+      matchedTokens: List<String>.unmodifiable(matchedTokens),
+    );
+  }
+
+  /// Always returns a fallback template when [templates] is non-empty, choosing
+  /// the best match or a general wellness template if the prompt has zero hits.
+  FallbackMatchResult matchOrDefault(
+    String prompt,
+    List<Roadmap> templates, {
+    String? experienceLevel,
+    int? dailyAvailableMinutes,
+  }) {
+    if (templates.isEmpty) return FallbackMatchResult.empty;
+
+    final directMatch = match(
+      prompt,
+      templates,
+      experienceLevel: experienceLevel,
+      dailyAvailableMinutes: dailyAvailableMinutes,
+    );
+    if (directMatch.hasMatch) return directMatch;
+
+    final generalFallback = templates.firstWhere(
+      (roadmap) => roadmap.category.trim().toLowerCase() == 'wellness',
+      orElse: () => templates.first,
+    );
+
+    return FallbackMatchResult(
+      template: generalFallback,
+      confidence: 0.25,
+      matchedCategories: <String>[generalFallback.category.toLowerCase()],
+    );
+  }
+
+  double _scoreTemplate({
+    required Roadmap roadmap,
+    required List<String> tokens,
+    required Map<String, double> categoryScores,
+    required double maxCategoryWeight,
+    String? experienceLevel,
+    int? dailyAvailableMinutes,
+  }) {
+    final categoryKey = roadmap.category.trim().toLowerCase();
+    final categoryWeight = categoryScores[categoryKey] ?? 0.0;
+    final categoryScore = maxCategoryWeight > 0
+        ? (categoryWeight / maxCategoryWeight) * 0.58
+        : 0.0;
+
+    final titleWords = _extractSearchWords(
+      '${roadmap.title} ${roadmap.id.replaceAll('-', ' ')}',
+    );
+    final bodyWords = _extractSearchWords(
+      '${roadmap.description} ${roadmap.targetAudience}',
+    );
+
+    var titleHits = 0;
+    var bodyHits = 0;
+    for (final token in tokens) {
+      if (token.contains(' ')) continue;
+      if (titleWords.contains(token)) {
+        titleHits++;
+      } else if (bodyWords.contains(token)) {
+        bodyHits++;
+      }
+    }
+
+    if (categoryWeight == 0.0 && titleHits == 0 && bodyHits == 0) {
+      return 0.0;
+    }
+
+    final lexicalSignal = ((titleHits * 0.08) + (bodyHits * 0.04))
+        .clamp(0.0, 0.24)
+        .toDouble();
+
+    var boost = 0.0;
+    if (categoryWeight > 0.0 && maxCategoryWeight >= 1.0) {
+      // Reward unambiguous primary category alignment so synonym prompts cross
+      // the high-confidence threshold cleanly.
+      boost += 0.12;
+    }
+
+    if (experienceLevel != null &&
+        roadmap.targetAudience.toLowerCase().contains(
+          experienceLevel.trim().toLowerCase(),
+        )) {
+      boost += 0.03;
+    }
+
+    if (dailyAvailableMinutes != null &&
+        dailyAvailableMinutes > 0 &&
+        roadmap.phases.isNotEmpty) {
+      final firstTasks = roadmap.phases.first.tasks;
+      if (firstTasks.isNotEmpty) {
+        final avgMinutes =
+            firstTasks.fold<int>(0, (sum, t) => sum + t.durationMinutes) /
+            firstTasks.length;
+        if (avgMinutes <= dailyAvailableMinutes + 5) {
+          boost += 0.03;
+        }
+      }
+    }
+
+    return (categoryScore + lexicalSignal + boost).clamp(0.0, 1.0).toDouble();
+  }
+
+  Set<String> _extractSearchWords(String text) {
+    return text
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9]+'), ' ')
+        .split(' ')
+        .where((word) => word.length >= 2 && !_stopWords.contains(word))
+        .toSet();
+  }
+}
+
+/// Riverpod provider exposing [FallbackMatcher].
+final fallbackMatcherProvider = Provider<FallbackMatcher>((ref) {
+  return const FallbackMatcher();
+});

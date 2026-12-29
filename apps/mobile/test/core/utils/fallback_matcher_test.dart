@@ -1,0 +1,295 @@
+import 'package:bloompath/core/utils/fallback_matcher.dart';
+import 'package:bloompath/models/milestone.dart';
+import 'package:bloompath/models/phase.dart';
+import 'package:bloompath/models/roadmap.dart';
+import 'package:bloompath/models/task.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+Roadmap _template({
+  required String id,
+  required String title,
+  required String category,
+  String description = '',
+  String targetAudience = 'All adults building healthy daily habits',
+  int avgTaskMinutes = 10,
+}) {
+  return Roadmap(
+    id: id,
+    title: title,
+    category: category,
+    description: description,
+    targetAudience: targetAudience,
+    estimatedDurationWeeks: 2,
+    milestones: const <Milestone>[
+      Milestone(
+        weekNumber: 1,
+        title: 'Week 1',
+        rewardBadge: 'Starter',
+        goal: 'Build consistency',
+      ),
+    ],
+    phases: <Phase>[
+      Phase(
+        phaseNumber: 1,
+        title: 'Phase 1',
+        durationWeeks: 1,
+        tasks: <Task>[
+          Task(
+            taskId: '$id-t1',
+            title: 'Core daily step',
+            durationMinutes: avgTaskMinutes,
+          ),
+        ],
+      ),
+    ],
+  );
+}
+
+final List<Roadmap> _templates = <Roadmap>[
+  _template(
+    id: 'sleep-circadian-reset-v1',
+    title: '2-Week Circadian Sleep Reset',
+    category: 'sleep',
+    description: 'Consistent bedtime and morning sunlight routine.',
+  ),
+  _template(
+    id: 'skincare-acne-safe-routine-v1',
+    title: '2-Week Acne-Safe Skincare Reset',
+    category: 'skincare',
+    description: 'Gentle cleanser, moisturizer, and SPF habit.',
+  ),
+  _template(
+    id: 'fitness-beginner-bodyweight-v1',
+    title: '2-Week Beginner Bodyweight Strength Plan',
+    category: 'fitness',
+    description: 'Low-impact home or gym strength workouts.',
+    targetAudience: 'Beginners building strength habits',
+    avgTaskMinutes: 15,
+  ),
+  _template(
+    id: 'fitness-couch-to-5k-v1',
+    title: '8-Week Couch to 5K',
+    category: 'fitness',
+    description: 'Gradual running stamina program.',
+    targetAudience: 'Intermediate runners preparing for 5K',
+    avgTaskMinutes: 35,
+  ),
+  _template(
+    id: 'study-focus-v1',
+    title: 'Study Focus Plan',
+    category: 'study',
+    description: 'Structured distraction-free study sessions for exams.',
+  ),
+  _template(
+    id: 'ergonomics-desk-posture-reset-v1',
+    title: '2-Week Desk Ergonomics & Posture Reset',
+    category: 'ergonomics',
+    description: 'Neck, shoulder, and lower-back mobility breaks at your desk.',
+  ),
+  _template(
+    id: 'eyecare-screen-break-reset-v1',
+    title: '2-Week Screen & Eye Strain Reset',
+    category: 'eyecare',
+    description: '20-20-20 eye breaks for heavy laptop use.',
+  ),
+  _template(
+    id: 'hydration-daily-mastery-v1',
+    title: '2-Week Daily Hydration Mastery',
+    category: 'hydration',
+    description: 'Steady water intake reminders across the day.',
+  ),
+  _template(
+    id: 'mental-mindful-breathing-reset-v1',
+    title: '2-Week Mindful Breathing & Focus Reset',
+    category: 'mental',
+    description: 'Short breathing resets for stress and anxiety relief.',
+  ),
+  _template(
+    id: 'nutrition-everyday-meals-v1',
+    title: '2-Week Everyday Balanced Meals',
+    category: 'nutrition',
+    description: 'Simple balanced home meal planning.',
+  ),
+  _template(
+    id: 'nutrition-hostel-meals-v1',
+    title: '2-Week Hostel Nutrition Reset',
+    category: 'nutrition',
+    description: 'Practical protein and veggies choices for hostel dining.',
+  ),
+  _template(
+    id: 'haircare-scalp-routine-v1',
+    title: '2-Week Scalp & Hair Care Basics',
+    category: 'haircare',
+    description: 'Gentle wash and scalp care routine.',
+  ),
+  _template(
+    id: 'wellness-healthier-life-v1',
+    title: 'Healthier Life!',
+    category: 'wellness',
+    description: 'Balanced foundational daily wellness habits.',
+  ),
+];
+
+void main() {
+  const matcher = FallbackMatcher();
+
+  group('FallbackMatcher.tokenize', () {
+    test('normalizes case, punctuation, stop words, and phrase bigrams', () {
+      final tokens = matcher.tokenize(
+        'I keep waking up at 3 AM with severe Neck Pain!!',
+      );
+      expect(tokens, contains('3 am'));
+      expect(tokens, contains('neck pain'));
+      expect(tokens, contains('neck'));
+      expect(tokens, isNot(contains('i')));
+      expect(tokens, isNot(contains('with')));
+    });
+
+    test('returns empty list for blank or punctuation-only prompts', () {
+      expect(matcher.tokenize('   '), isEmpty);
+      expect(matcher.tokenize('... --- !!!'), isEmpty);
+    });
+  });
+
+  group('FallbackMatcher.match synonyms and categories', () {
+    test('maps insomnia / 3 am prompts to sleep with high confidence', () {
+      final result = matcher.match(
+        'Waking up at 3 am with bad insomnia',
+        _templates,
+      );
+      expect(result.template?.id, 'sleep-circadian-reset-v1');
+      expect(result.matchedCategories, contains('sleep'));
+      expect(result.matchedTokens, containsAll(<String>['3 am', 'insomnia']));
+      expect(result.isHighConfidence, isTrue);
+    });
+
+    test('maps pimples and acne prompts to skincare', () {
+      final result = matcher.match(
+        'Dealing with pimples and acne breakouts on forehead',
+        _templates,
+      );
+      expect(result.template?.id, 'skincare-acne-safe-routine-v1');
+      expect(result.matchedCategories.first, 'skincare');
+      expect(result.isHighConfidence, isTrue);
+    });
+
+    test('maps gym workout prompts to fitness', () {
+      final result = matcher.match(
+        'Want a consistent gym workout to build strength',
+        _templates,
+        experienceLevel: 'beginner',
+        dailyAvailableMinutes: 15,
+      );
+      expect(result.template?.category, 'fitness');
+      expect(result.template?.id, 'fitness-beginner-bodyweight-v1');
+      expect(result.isHighConfidence, isTrue);
+    });
+
+    test('maps exam focus prompts to study', () {
+      final result = matcher.match(
+        'Cannot focus while studying for my upcoming exam',
+        _templates,
+      );
+      expect(result.template?.id, 'study-focus-v1');
+      expect(result.matchedCategories.first, 'study');
+      expect(result.isHighConfidence, isTrue);
+    });
+
+    test('maps desk and neck stiffness prompts to ergonomics', () {
+      final result = matcher.match(
+        'My neck and shoulders feel stiff sitting at my desk',
+        _templates,
+      );
+      expect(result.template?.id, 'ergonomics-desk-posture-reset-v1');
+      expect(result.matchedCategories.first, 'ergonomics');
+      expect(result.isHighConfidence, isTrue);
+    });
+
+    test('maps screen and eye strain prompts to eyecare', () {
+      final result = matcher.match(
+        'Eyes feel blurry from staring at my laptop screen too long',
+        _templates,
+      );
+      expect(result.template?.id, 'eyecare-screen-break-reset-v1');
+      expect(result.matchedCategories.first, 'eyecare');
+    });
+
+    test('maps water intake prompts to hydration', () {
+      final result = matcher.match(
+        'Always forget to drink water and feel dehydrated',
+        _templates,
+      );
+      expect(result.template?.id, 'hydration-daily-mastery-v1');
+      expect(result.isHighConfidence, isTrue);
+    });
+
+    test('maps stress and anxiety prompts to mental', () {
+      final result = matcher.match(
+        'Feeling overwhelmed and anxious, want calm breathing resets',
+        _templates,
+      );
+      expect(result.template?.id, 'mental-mindful-breathing-reset-v1');
+      expect(result.isHighConfidence, isTrue);
+    });
+
+    test('maps dry scalp and hairfall prompts to haircare', () {
+      final result = matcher.match(
+        'Struggling with dry scalp and dandruff',
+        _templates,
+      );
+      expect(result.template?.id, 'haircare-scalp-routine-v1');
+      expect(result.isHighConfidence, isTrue);
+    });
+
+    test(
+      'uses lexical overlap to pick hostel nutrition over generic meals',
+      () {
+        final result = matcher.match(
+          'Need healthy hostel meals with better protein',
+          _templates,
+        );
+        expect(result.template?.id, 'nutrition-hostel-meals-v1');
+        expect(result.isHighConfidence, isTrue);
+      },
+    );
+  });
+
+  group('FallbackMatcher edge cases and bounds', () {
+    test('returns empty result when template list is empty', () {
+      final result = matcher.match('Fix my sleep schedule', const <Roadmap>[]);
+      expect(result.hasMatch, isFalse);
+      expect(result.template, isNull);
+      expect(result.confidence, 0.0);
+    });
+
+    test('returns zero confidence when prompt is empty or nonsense', () {
+      expect(matcher.match('', _templates).hasMatch, isFalse);
+      final nonsense = matcher.match('qqzzxxyy blarg flibber', _templates);
+      expect(nonsense.hasMatch, isFalse);
+      expect(nonsense.confidence, 0.0);
+    });
+
+    test(
+      'matchOrDefault returns general wellness template on unknown text',
+      () {
+        final result = matcher.matchOrDefault(
+          'qqzzxxyy blarg flibber',
+          _templates,
+        );
+        expect(result.hasMatch, isTrue);
+        expect(result.template?.id, 'wellness-healthier-life-v1');
+        expect(result.confidence, inInclusiveRange(0.0, 1.0));
+      },
+    );
+
+    test('always keeps confidence within [0.0, 1.0]', () {
+      final saturated = matcher.match(
+        'sleep insomnia 3 am bedtime circadian midnight nap rest tired groggy snooze',
+        _templates,
+        experienceLevel: 'beginner',
+        dailyAvailableMinutes: 30,
+      );
+      expect(saturated.confidence, inInclusiveRange(0.0, 1.0));
+    });
+  });
+}

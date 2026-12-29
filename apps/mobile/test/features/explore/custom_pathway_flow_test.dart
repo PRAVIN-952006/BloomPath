@@ -1,0 +1,462 @@
+import 'dart:async';
+
+import 'package:bloompath/core/app_theme.dart';
+import 'package:bloompath/features/explore/ai_generating_screen.dart';
+import 'package:bloompath/features/explore/create_pathway_screen.dart';
+import 'package:bloompath/features/explore/explore_screen.dart';
+import 'package:bloompath/models/milestone.dart';
+import 'package:bloompath/models/phase.dart';
+import 'package:bloompath/models/roadmap.dart';
+import 'package:bloompath/models/task.dart';
+import 'package:bloompath/models/user_profile.dart';
+import 'package:bloompath/providers/auth_provider.dart';
+import 'package:bloompath/providers/template_provider.dart';
+import 'package:bloompath/providers/theme_provider.dart';
+import 'package:bloompath/providers/user_provider.dart';
+import 'package:bloompath/services/ai_service.dart';
+import 'package:bloompath/services/auth_service.dart';
+import 'package:bloompath/services/template_service.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+class _FakeTemplateService implements TemplateService {
+  _FakeTemplateService(this.templates);
+
+  final List<Roadmap> templates;
+
+  @override
+  Future<List<Roadmap>> loadTemplates() async => templates;
+}
+
+class _DelayedOrFailingAIService implements AIService {
+  _DelayedOrFailingAIService(this.handler);
+
+  final Future<Roadmap> Function(String goal) handler;
+
+  @override
+  Future<Roadmap> generateRoadmap({
+    required String goal,
+    String? category,
+    int durationWeeks = 2,
+  }) {
+    return handler(goal);
+  }
+
+  @override
+  Future<Task> adaptTask({required Task task, required String reason}) async {
+    return task;
+  }
+}
+
+final List<Roadmap> _curatedFixtures = <Roadmap>[
+  const Roadmap(
+    id: 'sleep-circadian-reset-v1',
+    title: '2-Week Circadian Sleep Reset',
+    category: 'sleep',
+    description: 'Reset late nights with steady anchors.',
+    estimatedDurationWeeks: 2,
+    safetyDisclaimer: 'General sleep habits only, not medical advice.',
+    milestones: <Milestone>[
+      Milestone(
+        weekNumber: 1,
+        title: 'Consistent Wake Time',
+        rewardBadge: 'Dawn Anchor',
+        goal: 'Wake at the same time 5 days',
+      ),
+    ],
+    phases: <Phase>[
+      Phase(
+        phaseNumber: 1,
+        title: 'Morning Anchor',
+        durationWeeks: 1,
+        tasks: <Task>[
+          Task(
+            taskId: 'sleep-t1',
+            title: '10-Minute Morning Light',
+            durationMinutes: 10,
+          ),
+        ],
+      ),
+    ],
+  ),
+  const Roadmap(
+    id: 'wellness-healthier-life-v1',
+    title: 'Healthier Life!',
+    category: 'wellness',
+    description: 'Foundational daily habits.',
+    estimatedDurationWeeks: 2,
+    phases: <Phase>[
+      Phase(
+        phaseNumber: 1,
+        title: 'Starter Basics',
+        durationWeeks: 1,
+        tasks: <Task>[
+          Task(taskId: 'well-t1', title: '10-Minute Walk', durationMinutes: 10),
+        ],
+      ),
+    ],
+  ),
+];
+
+void main() {
+  Future<SharedPreferences> initPrefsWithProfile() async {
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    final prefs = await SharedPreferences.getInstance();
+    const repo = UserProfileRepository(prefs: null);
+    final profile = const UserProfile(
+      id: 'u1',
+      experienceLevel: 'intermediate',
+      dailyAvailableMinutes: 30,
+      environment: 'gym',
+    );
+    await prefs.setString(
+      UserProfileRepository.storageKeyFor('u1'),
+      '{"id":"u1","experienceLevel":"intermediate","dailyAvailableMinutes":30,"environment":"gym"}',
+    );
+    expect(profile.experienceLevel, 'intermediate');
+    expect(repo, isNotNull);
+    return prefs;
+  }
+
+  Widget buildApp({
+    required SharedPreferences prefs,
+    required Widget home,
+    AIService? aiService,
+    ThemeData? theme,
+  }) {
+    return ProviderScope(
+      overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        authStateProvider.overrideWith(
+          (ref) => Stream<AuthUser?>.value(
+            const AuthUser(id: 'u1', email: 'test@bloompath.app'),
+          ),
+        ),
+        templateServiceProvider.overrideWithValue(
+          _FakeTemplateService(_curatedFixtures),
+        ),
+        if (aiService != null) aiServiceProvider.overrideWithValue(aiService),
+      ],
+      child: MaterialApp(theme: theme ?? AppTheme.light, home: home),
+    );
+  }
+
+  group('CreatePathwayScreen & Explore CTA flow', () {
+    testWidgets(
+      'Explore banner opens CreatePathwayScreen pre-filled from profile',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final prefs = await initPrefsWithProfile();
+        await tester.pumpWidget(
+          buildApp(prefs: prefs, home: const ExploreScreen()),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Create Custom AI Pathway'));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(CreatePathwayScreen), findsOneWidget);
+        expect(
+          find.textContaining('never diagnoses medical conditions'),
+          findsOneWidget,
+        );
+
+        final intermediateChip = tester.widget<ChoiceChip>(
+          find.widgetWithText(ChoiceChip, 'Intermediate'),
+        );
+        final thirtyMinChip = tester.widget<ChoiceChip>(
+          find.widgetWithText(ChoiceChip, '30 min'),
+        );
+        final gymChip = tester.widget<ChoiceChip>(
+          find.widgetWithText(ChoiceChip, 'Gym'),
+        );
+
+        expect(intermediateChip.selected, isTrue);
+        expect(thirtyMinChip.selected, isTrue);
+        expect(gymChip.selected, isTrue);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets('validates 10-300 char prompt and fills from starter chips', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final prefs = await initPrefsWithProfile();
+      await tester.pumpWidget(
+        buildApp(prefs: prefs, home: const CreatePathwayScreen()),
+      );
+      await tester.pumpAndSettle();
+
+      // Too short (< 10 chars) blocks navigation and shows validation message.
+      await tester.enterText(
+        find.byKey(const Key('custom_pathway_prompt_field')),
+        'too short',
+      );
+      await tester.ensureVisible(
+        find.byKey(const Key('generate_pathway_button')),
+      );
+      await tester.tap(find.byKey(const Key('generate_pathway_button')));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('at least 10 characters'), findsOneWidget);
+      expect(find.byType(AiGeneratingScreen), findsNothing);
+
+      // Tapping a quick starter chip fills >= 10 chars cleanly.
+      await tester.ensureVisible(find.text('Fix 3 am sleep'));
+      await tester.tap(find.text('Fix 3 am sleep'));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('at least 10 characters'), findsNothing);
+      final field = tester.widget<TextFormField>(
+        find.byKey(const Key('custom_pathway_prompt_field')),
+      );
+      expect(field.controller!.text.length, greaterThanOrEqualTo(10));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('renders cleanly at 390x844 in Dark mode with zero overflow', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final prefs = await initPrefsWithProfile();
+      await tester.pumpWidget(
+        buildApp(
+          prefs: prefs,
+          theme: AppTheme.dark,
+          home: const CreatePathwayScreen(),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(CreatePathwayScreen), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('AiGeneratingScreen cancellation, safety, and fallback behavior', () {
+    const sampleRequest = PathwayGenerationRequest(
+      prompt: 'Waking up at 3 am with bad insomnia every night',
+      experienceLevel: 'beginner',
+      dailyAvailableMinutes: 20,
+      environment: 'home_no_equipment',
+    );
+
+    testWidgets(
+      'navigating Back mid-load disposes cleanly without setState error',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final completer = Completer<Roadmap>();
+        final prefs = await initPrefsWithProfile();
+
+        await tester.pumpWidget(
+          buildApp(
+            prefs: prefs,
+            aiService: _DelayedOrFailingAIService((_) => completer.future),
+            home: const CreatePathwayScreen(),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          find.byKey(const Key('custom_pathway_prompt_field')),
+          sampleRequest.prompt,
+        );
+        await tester.ensureVisible(
+          find.byKey(const Key('generate_pathway_button')),
+        );
+        await tester.tap(find.byKey(const Key('generate_pathway_button')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 250));
+
+        expect(find.byType(AiGeneratingScreen), findsOneWidget);
+        expect(find.text('Breathe in... shaping your plan'), findsOneWidget);
+
+        // Navigate back mid-load before the Future completes.
+        await tester.tap(find.byKey(const Key('cancel_generation_button')));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(AiGeneratingScreen), findsNothing);
+        expect(find.byType(CreatePathwayScreen), findsOneWidget);
+
+        // Now resolve the Future after disposal — must NOT throw setState after dispose.
+        completer.complete(_curatedFixtures.first);
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'falls back gracefully to FallbackMatcher on 429 rate-limit error',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final prefs = await initPrefsWithProfile();
+        await tester.pumpWidget(
+          buildApp(
+            prefs: prefs,
+            aiService: _DelayedOrFailingAIService(
+              (_) async => throw Exception('429 resource-exhausted rate limit'),
+            ),
+            home: const AiGeneratingScreen(request: sampleRequest),
+          ),
+        );
+        await tester.pump();
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('fallback_notice_banner')), findsOneWidget);
+        expect(find.textContaining('rate-limited'), findsOneWidget);
+        expect(find.text('2-Week Circadian Sleep Reset'), findsOneWidget);
+        expect(find.text('Retry AI'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets('falls back gracefully on offline/unavailable error', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final prefs = await initPrefsWithProfile();
+      await tester.pumpWidget(
+        buildApp(
+          prefs: prefs,
+          theme: AppTheme.dark,
+          aiService: _DelayedOrFailingAIService(
+            (_) async => throw StateError('unavailable: device offline'),
+          ),
+          home: const AiGeneratingScreen(request: sampleRequest),
+        ),
+      );
+      await tester.pump();
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('fallback_notice_banner')), findsOneWidget);
+      expect(find.textContaining('offline or unavailable'), findsOneWidget);
+      expect(find.text('2-Week Circadian Sleep Reset'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+      'handles SafetyRefusalException cleanly without fallback override',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final prefs = await initPrefsWithProfile();
+        await tester.pumpWidget(
+          buildApp(
+            prefs: prefs,
+            aiService: _DelayedOrFailingAIService(
+              (_) async => throw const SafetyRefusalException(),
+            ),
+            home: const AiGeneratingScreen(request: sampleRequest),
+          ),
+        );
+        await tester.pump();
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('safety_refusal_card')), findsOneWidget);
+        expect(find.text('Outside BloomPath Wellness Scope'), findsOneWidget);
+        expect(find.byKey(const Key('fallback_notice_banner')), findsNothing);
+        expect(find.text('2-Week Circadian Sleep Reset'), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'refuses medical diagnosis prompt locally without calling fallback',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final prefs = await initPrefsWithProfile();
+        await tester.pumpWidget(
+          buildApp(
+            prefs: prefs,
+            aiService: const MockAIService(),
+            home: const AiGeneratingScreen(
+              request: PathwayGenerationRequest(
+                prompt: 'Diagnose whether my insomnia means thyroid disease',
+                experienceLevel: 'beginner',
+                dailyAvailableMinutes: 15,
+                environment: 'home_no_equipment',
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('safety_refusal_card')), findsOneWidget);
+        expect(find.byKey(const Key('fallback_notice_banner')), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets('complete AI happy path adopts pathway back to Explore', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final prefs = await initPrefsWithProfile();
+      await tester.pumpWidget(
+        buildApp(
+          prefs: prefs,
+          aiService: const MockAIService(),
+          home: const ExploreScreen(),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Create Custom AI Pathway'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Fix 3 am sleep'));
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(
+        find.byKey(const Key('generate_pathway_button')),
+      );
+      await tester.tap(find.byKey(const Key('generate_pathway_button')));
+      await tester.pump();
+      await tester.pumpAndSettle();
+
+      expect(find.text('Your Pathway Preview'), findsOneWidget);
+      expect(find.textContaining('2-Week Sleep Plan'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('adopt_generated_pathway_button')));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ExploreScreen), findsOneWidget);
+      expect(find.textContaining('Adopted "'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+    });
+  });
+}
