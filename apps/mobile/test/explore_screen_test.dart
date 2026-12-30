@@ -157,7 +157,7 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('opens detail sheet and Adopt shows confirmation SnackBar', (
+    testWidgets('opens detail sheet and Adopt opens RoadmapPreviewScreen', (
       tester,
     ) async {
       tester.view.physicalSize = const Size(390, 844);
@@ -179,14 +179,10 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byType(TemplateDetailSheet), findsNothing);
-      expect(find.byType(SnackBar), findsOneWidget);
-      expect(find.textContaining('Adopted "'), findsOneWidget);
+      expect(find.text('Pathway Preview'), findsOneWidget);
+      expect(find.text('Curated Template'), findsOneWidget);
+      expect(find.text('Start This Pathway'), findsOneWidget);
       expect(tester.takeException(), isNull);
-
-      // Drain the SnackBar display duration and exit animation so no timer
-      // remains pending at test teardown.
-      await tester.pump(const Duration(seconds: 5));
-      await tester.pumpAndSettle();
     });
 
     testWidgets('renders with zero overflow at 390x844 in Light and Dark', (

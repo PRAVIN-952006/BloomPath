@@ -7,6 +7,7 @@ import 'package:bloompath/core/constants/app_colors.dart';
 import 'package:bloompath/core/constants/app_spacing.dart';
 import 'package:bloompath/core/utils/fallback_matcher.dart';
 import 'package:bloompath/features/explore/create_pathway_screen.dart';
+import 'package:bloompath/features/explore/roadmap_preview_screen.dart';
 import 'package:bloompath/features/explore/template_detail_sheet.dart';
 import 'package:bloompath/models/roadmap.dart';
 import 'package:bloompath/providers/template_provider.dart';
@@ -845,7 +846,20 @@ class _AiGeneratingScreenState extends ConsumerState<AiGeneratingScreen>
               Expanded(
                 child: FilledButton.icon(
                   key: const Key('adopt_generated_pathway_button'),
-                  onPressed: () => Navigator.of(context).pop(roadmap.title),
+                  onPressed: () {
+                    final origin = (_usedFallback || _showReviewedAlternative)
+                        ? PathwayOrigin.template
+                        : PathwayOrigin.ai;
+                    Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => RoadmapPreviewScreen(
+                          roadmap: roadmap,
+                          origin: origin,
+                          fallbackNotice: _usedFallback ? _noticeMessage : null,
+                        ),
+                      ),
+                    );
+                  },
                   icon: const Icon(Icons.check_rounded),
                   label: const Text('Adopt This Pathway'),
                 ),
