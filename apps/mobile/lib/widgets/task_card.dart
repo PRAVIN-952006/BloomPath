@@ -11,6 +11,7 @@ class TaskCard extends StatelessWidget {
     required this.isCompleted,
     required this.isSkipped,
     this.onToggle,
+    this.trailing,
   });
 
   final String title;
@@ -20,6 +21,9 @@ class TaskCard extends StatelessWidget {
   final bool isCompleted;
   final bool isSkipped;
   final VoidCallback? onToggle;
+
+  /// Optional actions beside the content, with status moved into the metadata.
+  final Widget? trailing;
 
   @override
   Widget build(BuildContext context) {
@@ -51,8 +55,8 @@ class TaskCard extends StatelessWidget {
           ? const Color(0xFF1A2232)
           : const Color(0xFFF1F5F9);
       borderColor = colorScheme.outlineVariant;
-      titleColor = colorScheme.onSurface.withValues(alpha: 0.58);
-      metaColor = colorScheme.onSurfaceVariant.withValues(alpha: 0.8);
+      titleColor = colorScheme.onSurfaceVariant;
+      metaColor = colorScheme.onSurfaceVariant;
       pillBackground = colorScheme.surfaceContainerHighest.withValues(
         alpha: isDark ? 0.5 : 0.7,
       );
@@ -75,6 +79,14 @@ class TaskCard extends StatelessWidget {
         : showSkipped
         ? 'Skipped'
         : 'Pending';
+
+    final badge = showCompleted || showSkipped
+        ? _StatusBadge(
+            label: statusLabel,
+            isCompleted: showCompleted,
+            isDark: isDark,
+          )
+        : null;
 
     return Semantics(
       container: true,
@@ -122,13 +134,9 @@ class TaskCard extends StatelessWidget {
                             ),
                           ),
                         ),
-                        if (showCompleted || showSkipped) ...[
+                        if (trailing == null && badge != null) ...[
                           const SizedBox(width: 8),
-                          _StatusBadge(
-                            label: statusLabel,
-                            isCompleted: showCompleted,
-                            isDark: isDark,
-                          ),
+                          badge,
                         ],
                       ],
                     ),
@@ -138,6 +146,7 @@ class TaskCard extends StatelessWidget {
                       runSpacing: 6,
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
+                        if (trailing != null && badge != null) badge,
                         Container(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 10,
@@ -172,6 +181,7 @@ class TaskCard extends StatelessWidget {
                   ],
                 ),
               ),
+              ?trailing,
             ],
           ),
         ),
@@ -238,7 +248,9 @@ class _ToggleButton extends StatelessWidget {
           constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
           child: Center(
             child: AnimatedContainer(
-              duration: const Duration(milliseconds: 180),
+              duration: MediaQuery.disableAnimationsOf(context)
+                  ? Duration.zero
+                  : const Duration(milliseconds: 180),
               width: 26,
               height: 26,
               decoration: BoxDecoration(
@@ -312,13 +324,15 @@ class _MetaItem extends StatelessWidget {
       children: [
         Icon(icon, size: 14, color: color),
         const SizedBox(width: 4),
-        Text(
-          text,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-            color: color,
-            fontWeight: FontWeight.w500,
+        Flexible(
+          child: Text(
+            text,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: color,
+              fontWeight: FontWeight.w500,
+            ),
           ),
         ),
       ],
