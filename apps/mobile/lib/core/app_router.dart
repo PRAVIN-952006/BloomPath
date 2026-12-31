@@ -8,6 +8,7 @@ import 'package:bloompath/features/explore/explore_screen.dart';
 import 'package:bloompath/features/onboarding/onboarding_screen.dart';
 import 'package:bloompath/features/profile/profile_screen.dart';
 import 'package:bloompath/features/progress/progress_screen.dart';
+import 'package:bloompath/features/roadmap/roadmap_detail_screen.dart';
 import 'package:bloompath/features/roadmap/roadmap_screen.dart';
 import 'package:bloompath/features/splash/splash_screen.dart';
 import 'package:bloompath/providers/auth_provider.dart';
@@ -52,6 +53,8 @@ final appRouterProvider = Provider<GoRouter>((ref) {
   ref.listen(authStateProvider, (_, _) => refresh.value++);
   ref.listen(onboardingCompleteProvider, (_, _) => refresh.value++);
 
+  // Preserve a cold-start task link while the initial auth stream resolves.
+  Uri? pendingPathway;
   return GoRouter(
     navigatorKey: _rootNavigatorKey,
     initialLocation: '/splash',
@@ -59,7 +62,21 @@ final appRouterProvider = Provider<GoRouter>((ref) {
     redirect: (context, state) {
       final authState = ref.read(authStateProvider);
       final onboardingComplete = ref.read(onboardingCompleteProvider);
-      return authRedirect(state.matchedLocation, authState, onboardingComplete);
+      if (authState.isLoading &&
+          state.matchedLocation.startsWith('/pathways/')) {
+        pendingPathway = state.uri;
+      }
+      final redirect = authRedirect(
+        state.matchedLocation,
+        authState,
+        onboardingComplete,
+      );
+      if (!authState.isLoading && pendingPathway != null) {
+        final pending = pendingPathway;
+        pendingPathway = null;
+        if (redirect == '/dashboard') return pending.toString();
+      }
+      return redirect;
     },
     routes: [
       GoRoute(
@@ -97,6 +114,22 @@ final appRouterProvider = Provider<GoRouter>((ref) {
               GoRoute(
                 path: '/pathways',
                 builder: (context, state) => const RoadmapScreen(),
+                routes: [
+                  GoRoute(
+                    parentNavigatorKey: _rootNavigatorKey,
+                    path: ':pathwayId',
+                    builder: (context, state) {
+                      final extra = state.extra;
+                      final taskId =
+                          state.uri.queryParameters['highlightTaskId'] ??
+                          (extra is Map ? extra['highlightTaskId'] : extra);
+                      return RoadmapDetailScreen(
+                        pathwayId: state.pathParameters['pathwayId']!,
+                        highlightTaskId: taskId is String ? taskId : null,
+                      );
+                    },
+                  ),
+                ],
               ),
             ],
           ),

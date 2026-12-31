@@ -123,7 +123,84 @@ void main() {
     );
 
     test(
-      'watchPathways emits initial snapshot and live save/archive/delete updates',
+      'pause and resume preserve duplicate tasks, edits and milestone history across reload',
+      () async {
+        SharedPreferences.setMockInitialValues({});
+        final prefs = await SharedPreferences.getInstance();
+        var now = DateTime.utc(2026, 12, 12);
+        final service = MockFirestoreService(prefs: prefs, clock: () => now);
+        final reloaded = MockFirestoreService(prefs: prefs);
+        addTearDown(service.dispose);
+        addTearDown(reloaded.dispose);
+        final original = _sampleRoadmap(duplicateTaskIds: true);
+        final saved = await service.saveRoadmap(
+          'alice',
+          original.copyWith(
+            milestones: [
+              original.milestones.single.copyWith(
+                isAchieved: true,
+                achievedAt: now,
+              ),
+            ],
+          ),
+          source: 'ai',
+        );
+
+        now = now.add(const Duration(days: 1));
+        final completed = TaskEdit.status(completed: true, skipped: false);
+        final skipped = TaskEdit.status(completed: false, skipped: true);
+        // Simulate simultaneous writes to different fields of the same task.
+        await Future.wait([
+          service.editTask('alice', saved.id, 0, 1, completed),
+          service.editTask('alice', saved.id, 1, 0, skipped),
+          service.editTask('alice', saved.id, 0, 1, TaskEdit.reminder('19:15')),
+        ]);
+        final before = (await service.fetchPathways('alice')).single;
+        expect(before.completedTaskCount, 1);
+        expect(before.allTasks.first, saved.allTasks.first);
+        expect(before.allTasks[1].completedAt, now);
+        expect(before.allTasks[1].customReminderTime, '19:15');
+        expect(before.allTasks.last.isSkipped, isTrue);
+
+        now = now.add(const Duration(days: 1));
+        await service.pausePathway('alice', saved.id);
+        expect(
+          (await reloaded.fetchPathways('alice')).single,
+          before.copyWith(status: PathwayStatus.paused, updatedAt: now),
+        );
+        await expectLater(
+          service.resumePathway('bob', saved.id),
+          throwsStateError,
+        );
+        now = now.add(const Duration(days: 1));
+        await service.resumePathway('alice', saved.id);
+        expect(
+          (await reloaded.fetchPathways('alice')).single,
+          before.copyWith(updatedAt: now),
+        );
+
+        await service.archivePathway('alice', saved.id);
+        await expectLater(
+          service.resumePathway('alice', saved.id),
+          throwsStateError,
+        );
+        await expectLater(
+          service.pausePathway('alice', saved.id),
+          throwsStateError,
+        );
+        await expectLater(
+          service.editTask('alice', saved.id, 0, 1, TaskEdit.reminder('20:45')),
+          throwsStateError,
+        );
+        expect(
+          (await reloaded.fetchPathways('alice')).single,
+          before.copyWith(status: PathwayStatus.archived, updatedAt: now),
+        );
+      },
+    );
+
+    test(
+      'watchPathways emits initial snapshot and live save/pause/resume/archive/delete updates',
       () async {
         SharedPreferences.setMockInitialValues(<String, Object>{});
         final prefs = await SharedPreferences.getInstance();
@@ -148,6 +225,13 @@ void main() {
         expect(emissions.last, hasLength(1));
         expect(emissions.last.first.source, 'template');
         expect(emissions.last.first.isAiGenerated, isFalse);
+
+        await service.pausePathway('alice', saved.id);
+        await pumpEventQueue();
+        expect(emissions.last.single.status, PathwayStatus.paused);
+        await service.resumePathway('alice', saved.id);
+        await pumpEventQueue();
+        expect(emissions.last.single.status, PathwayStatus.active);
 
         await service.archivePathway('alice', saved.id);
         await pumpEventQueue();
