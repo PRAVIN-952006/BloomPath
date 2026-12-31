@@ -177,16 +177,11 @@ class _CreatePathwayScreenState extends ConsumerState<CreatePathwayScreen> {
       preferReviewedFallback: _preferReviewedFallback,
     );
 
-    final adoptedTitle = await Navigator.of(context).push<String?>(
-      MaterialPageRoute<String?>(
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
         builder: (_) => AiGeneratingScreen(request: request),
       ),
     );
-
-    if (!mounted || adoptedTitle == null) return;
-    final messenger = ScaffoldMessenger.of(context);
-    Navigator.of(context).pop();
-    messenger.showSnackBar(SnackBar(content: Text('Adopted "$adoptedTitle"')));
   }
 
   @override

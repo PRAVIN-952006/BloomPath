@@ -4,6 +4,7 @@ import 'package:bloompath/core/app_theme.dart';
 import 'package:bloompath/features/explore/ai_generating_screen.dart';
 import 'package:bloompath/features/explore/create_pathway_screen.dart';
 import 'package:bloompath/features/explore/explore_screen.dart';
+import 'package:bloompath/features/explore/roadmap_preview_screen.dart';
 import 'package:bloompath/models/milestone.dart';
 import 'package:bloompath/models/phase.dart';
 import 'package:bloompath/models/roadmap.dart';
@@ -415,49 +416,58 @@ void main() {
       },
     );
 
-    testWidgets('complete AI happy path adopts pathway back to Explore', (
-      tester,
-    ) async {
-      tester.view.physicalSize = const Size(390, 844);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.reset);
+    testWidgets(
+      'complete AI happy path opens RoadmapPreviewScreen and starts',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
 
-      final prefs = await initPrefsWithProfile();
-      await tester.pumpWidget(
-        buildApp(
-          prefs: prefs,
-          aiService: const MockAIService(),
-          home: const ExploreScreen(),
-        ),
-      );
-      await tester.pumpAndSettle();
+        final prefs = await initPrefsWithProfile();
+        await tester.pumpWidget(
+          buildApp(
+            prefs: prefs,
+            aiService: const MockAIService(),
+            home: const ExploreScreen(),
+          ),
+        );
+        await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Create Custom AI Pathway'));
-      await tester.pumpAndSettle();
+        await tester.tap(find.text('Create Custom AI Pathway'));
+        await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Fix 3 am sleep'));
-      await tester.pumpAndSettle();
+        await tester.tap(find.text('Fix 3 am sleep'));
+        await tester.pumpAndSettle();
 
-      await tester.ensureVisible(
-        find.byKey(const Key('generate_pathway_button')),
-      );
-      await tester.tap(find.byKey(const Key('generate_pathway_button')));
-      await tester.pump();
-      await tester.pumpAndSettle();
+        await tester.ensureVisible(
+          find.byKey(const Key('generate_pathway_button')),
+        );
+        await tester.tap(find.byKey(const Key('generate_pathway_button')));
+        await tester.pump();
+        await tester.pumpAndSettle();
 
-      expect(find.text('Your Pathway Preview'), findsOneWidget);
-      expect(find.textContaining('2-Week Sleep Plan'), findsOneWidget);
+        expect(find.text('Your Pathway Preview'), findsOneWidget);
+        expect(find.textContaining('2-Week Sleep Plan'), findsOneWidget);
 
-      await tester.tap(find.byKey(const Key('adopt_generated_pathway_button')));
-      await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const Key('adopt_generated_pathway_button')),
+        );
+        await tester.pumpAndSettle();
 
-      expect(find.byType(ExploreScreen), findsOneWidget);
-      expect(find.textContaining('Adopted "'), findsOneWidget);
-      expect(tester.takeException(), isNull);
+        expect(find.byType(RoadmapPreviewScreen), findsOneWidget);
+        expect(find.text('Personalized AI'), findsOneWidget);
+        expect(find.text('Safety Notes & Limitations'), findsOneWidget);
 
-      await tester.pump(const Duration(seconds: 5));
-      await tester.pumpAndSettle();
-    });
+        await tester.tap(find.byKey(const Key('start_pathway_button')));
+        await tester.pumpAndSettle();
+
+        expect(find.textContaining('Started "'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+
+        await tester.pump(const Duration(seconds: 5));
+        await tester.pumpAndSettle();
+      },
+    );
 
     testWidgets(
       'Offline / Reviewed Match Mode matches via FallbackMatcher and supports Retry AI',

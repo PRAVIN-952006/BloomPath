@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'package:bloompath/core/constants/app_colors.dart';
 import 'package:bloompath/core/constants/app_spacing.dart';
+import 'package:bloompath/features/explore/roadmap_preview_screen.dart';
 import 'package:bloompath/models/roadmap.dart';
 import 'package:bloompath/providers/template_provider.dart';
 
@@ -42,11 +43,17 @@ class TemplateDetailSheet extends StatelessWidget {
           ),
           const SizedBox(height: AppSpacing.md),
           FilledButton.icon(
+            key: const Key('adopt_template_button'),
             onPressed: () {
-              final messenger = ScaffoldMessenger.of(context);
-              Navigator.of(context).pop();
-              messenger.showSnackBar(
-                SnackBar(content: Text('Adopted "${roadmap.title}"')),
+              final navigator = Navigator.of(context);
+              navigator.pop();
+              navigator.push(
+                MaterialPageRoute<void>(
+                  builder: (_) => RoadmapPreviewScreen(
+                    roadmap: roadmap,
+                    origin: PathwayOrigin.template,
+                  ),
+                ),
               );
             },
             icon: const Icon(Icons.check_rounded),
@@ -60,9 +67,16 @@ class TemplateDetailSheet extends StatelessWidget {
 
 /// Reusable pathway header, description, phase breakdown, and safety notice.
 class RoadmapPlanDetails extends StatelessWidget {
-  const RoadmapPlanDetails({super.key, required this.roadmap});
+  const RoadmapPlanDetails({
+    super.key,
+    required this.roadmap,
+    this.showHeader = true,
+    this.showSafetyDisclaimer = true,
+  });
 
   final Roadmap roadmap;
+  final bool showHeader;
+  final bool showSafetyDisclaimer;
 
   @override
   Widget build(BuildContext context) {
@@ -77,52 +91,54 @@ class RoadmapPlanDetails extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          children: [
-            Container(
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppSpacing.sm + 4,
-                vertical: AppSpacing.xs + 2,
-              ),
-              decoration: BoxDecoration(
-                color: colorScheme.primaryContainer,
-                borderRadius: BorderRadius.circular(AppSpacing.radiusPill),
-              ),
-              child: Text(
-                categoryLabel,
-                style: textTheme.labelMedium?.copyWith(
-                  color: colorScheme.onPrimaryContainer,
-                  fontWeight: FontWeight.w600,
+        if (showHeader) ...[
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.sm + 4,
+                  vertical: AppSpacing.xs + 2,
+                ),
+                decoration: BoxDecoration(
+                  color: colorScheme.primaryContainer,
+                  borderRadius: BorderRadius.circular(AppSpacing.radiusPill),
+                ),
+                child: Text(
+                  categoryLabel,
+                  style: textTheme.labelMedium?.copyWith(
+                    color: colorScheme.onPrimaryContainer,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ),
-            ),
-            const Spacer(),
-            Icon(
-              Icons.schedule_rounded,
-              size: 16,
-              color: colorScheme.onSurfaceVariant,
-            ),
-            const SizedBox(width: AppSpacing.xs),
-            Text(
-              '${roadmap.estimatedDurationWeeks} week plan',
-              style: textTheme.labelMedium?.copyWith(
+              const Spacer(),
+              Icon(
+                Icons.schedule_rounded,
+                size: 16,
                 color: colorScheme.onSurfaceVariant,
               ),
-            ),
-          ],
-        ),
-        const SizedBox(height: AppSpacing.sm),
-        Text(roadmap.title, style: textTheme.titleLarge),
-        const SizedBox(height: AppSpacing.sm),
-        Text(
-          roadmap.description,
-          style: textTheme.bodyMedium?.copyWith(
-            color: colorScheme.onSurfaceVariant,
-            height: 1.45,
+              const SizedBox(width: AppSpacing.xs),
+              Text(
+                '${roadmap.estimatedDurationWeeks} week plan',
+                style: textTheme.labelMedium?.copyWith(
+                  color: colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
           ),
-        ),
+          const SizedBox(height: AppSpacing.sm),
+          Text(roadmap.title, style: textTheme.titleLarge),
+          const SizedBox(height: AppSpacing.sm),
+          Text(
+            roadmap.description,
+            style: textTheme.bodyMedium?.copyWith(
+              color: colorScheme.onSurfaceVariant,
+              height: 1.45,
+            ),
+          ),
+        ],
         if (roadmap.milestones.isNotEmpty) ...[
-          const SizedBox(height: AppSpacing.md),
+          if (showHeader) const SizedBox(height: AppSpacing.md),
           Text(
             'Weekly milestones',
             style: textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
@@ -223,7 +239,7 @@ class RoadmapPlanDetails extends StatelessWidget {
             ),
           );
         }),
-        if (disclaimer.isNotEmpty) ...[
+        if (showSafetyDisclaimer && disclaimer.isNotEmpty) ...[
           const SizedBox(height: AppSpacing.sm),
           Container(
             width: double.infinity,
