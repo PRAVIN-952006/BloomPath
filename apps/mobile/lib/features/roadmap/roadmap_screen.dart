@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import 'package:bloompath/core/constants/app_spacing.dart';
+import 'package:bloompath/core/utils/progress.dart';
 import 'package:bloompath/features/roadmap/roadmap_detail_screen.dart';
 import 'package:bloompath/features/roadmap/widgets/pathway_controls.dart';
 import 'package:bloompath/models/roadmap.dart';
@@ -30,11 +31,24 @@ class RoadmapScreen extends ConsumerStatefulWidget {
 }
 
 class _RoadmapScreenState extends ConsumerState<RoadmapScreen> {
-  _Section _section = _Section.active;
+  late _Section _section = _dashboardSection();
+
+  _Section _dashboardSection() {
+    final state = ref.read(roadmapProvider);
+    return state.activePathways.isEmpty && state.pausedPathways.isNotEmpty
+        ? _Section.paused
+        : _Section.active;
+  }
 
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(roadmapProvider);
+    // Dashboard links must also select the right list on a retained tab.
+    ref.listen(selectedTabIndexProvider, (previous, next) {
+      if (previous == 0 && next == 2) {
+        setState(() => _section = _dashboardSection());
+      }
+    });
     // The shell keeps this tab alive while a new plan starts in Explore.
     ref.listen(roadmapProvider, (previous, next) {
       if (_section == _Section.active ||
@@ -51,7 +65,7 @@ class _RoadmapScreenState extends ConsumerState<RoadmapScreen> {
     });
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final error = state.errorMessage;
+    final error = state.loadError;
     if (state.pathways.isEmpty) {
       if (state.isLoading) {
         return const Center(child: CircularProgressIndicator());
@@ -120,6 +134,25 @@ class _RoadmapScreenState extends ConsumerState<RoadmapScreen> {
                   key: PageStorageKey(_section),
                   physics: const AlwaysScrollableScrollPhysics(),
                   slivers: [
+                    if (error != null)
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: AppSpacing.md,
+                          ),
+                          child: Row(
+                            children: [
+                              Expanded(child: Text(error)),
+                              TextButton(
+                                onPressed: ref
+                                    .read(roadmapProvider.notifier)
+                                    .refresh,
+                                child: const Text('Retry'),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
                     if (items.isEmpty)
                       SliverFillRemaining(
                         hasScrollBody: false,
@@ -191,12 +224,18 @@ class _StatusTab extends StatelessWidget {
               crossAxisAlignment: WrapCrossAlignment.center,
               spacing: AppSpacing.xs,
               children: [
-                Text(
-                  section.label,
-                  textAlign: TextAlign.center,
-                  style: theme.textTheme.labelMedium?.copyWith(
-                    color: foreground,
-                    fontWeight: FontWeight.w600,
+                SizedBox(
+                  // Stack all counters together at larger text sizes.
+                  width: MediaQuery.textScalerOf(context).scale(12) > 14
+                      ? double.infinity
+                      : null,
+                  child: Text(
+                    section.label,
+                    textAlign: TextAlign.center,
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      color: foreground,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
                 Container(
@@ -359,7 +398,8 @@ class _PathwayCard extends ConsumerWidget {
     final weeks = roadmap.estimatedDurationWeeks;
     final category =
         exploreCategoryLabels[roadmap.categoryType] ?? roadmap.category;
-    final percent = (pathway.progress * 100).round();
+    final progress = pathway.progress;
+    final percent = progressPercent(progress);
     final icon = switch (roadmap.categoryType) {
       RoadmapCategory.fitness => Icons.directions_run_rounded,
       RoadmapCategory.hydration => Icons.water_drop_outlined,
@@ -448,14 +488,16 @@ class _PathwayCard extends ConsumerWidget {
                     ),
                   ),
                   Text(
-                    '$percent%',
+                    percent,
                     style: text.labelLarge?.copyWith(color: colors.primary),
                   ),
                 ],
               ),
               const SizedBox(height: AppSpacing.sm),
               LinearProgressIndicator(
-                value: pathway.progress,
+                value: progress,
+                semanticsLabel: 'Pathway progress',
+                semanticsValue: percent,
                 minHeight: 6,
                 borderRadius: BorderRadius.circular(AppSpacing.radiusPill),
                 backgroundColor: colors.surfaceContainerHigh,
@@ -469,9 +511,7 @@ class _PathwayCard extends ConsumerWidget {
                     key: Key('view_plan_${pathway.id}'),
                     onPressed: () => _open(context),
                     style: FilledButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: AppSpacing.md,
-                      ),
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
                     ),
                     child: const Text('View Plan'),
                   ),

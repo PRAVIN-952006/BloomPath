@@ -212,6 +212,8 @@ class TaskEdit {
       'completedAt': done
           ? (current.completedAt ?? now).toIso8601String()
           : null,
+    if (_fields['isSkipped'] case final bool skipped)
+      'skippedAt': skipped ? now.toIso8601String() : null,
   };
 }
 
@@ -389,13 +391,30 @@ PersistedPathway _reconstructPersistedPathway({
   final seenPhases = <int>{};
   final rawPhases = pathwayData['phases'];
   if (rawPhases is Iterable) {
-    for (final item in rawPhases.whereType<Map>()) {
+    // Phase numbers are display labels and may repeat. In that case split
+    // their ordered tasks at the same boundaries used by _taskLocation.
+    final metadata = rawPhases.whereType<Map>();
+    final offsets = <int, int>{};
+    for (final phase in metadata) {
+      final number = _asInt(phase['phaseNumber']);
+      if (number != null && !seenPhases.add(number)) offsets[number] = 0;
+    }
+    for (final item in metadata) {
       final phaseMap = Map<String, dynamic>.from(item);
       final phaseNumber =
           _asInt(phaseMap['phaseNumber']) ?? (phases.length + 1);
       seenPhases.add(phaseNumber);
       final inlineRawTasks = phaseMap['tasks'];
-      final subcollectionTasks = tasksByPhase[phaseNumber];
+      var subcollectionTasks = tasksByPhase[phaseNumber];
+      final start = offsets[phaseNumber];
+      final ids = phaseMap['taskIds'];
+      if (start != null && ids is List && subcollectionTasks != null) {
+        offsets[phaseNumber] = start + ids.length;
+        subcollectionTasks = subcollectionTasks
+            .skip(start)
+            .take(ids.length)
+            .toList();
+      }
       final tasks = subcollectionTasks != null
           ? List<Task>.unmodifiable(subcollectionTasks)
           : (inlineRawTasks is Iterable
@@ -703,6 +722,7 @@ class MockFirestoreService extends EditablePathwayService {
   final Map<String, List<Map<String, dynamic>>> _memoryFallback =
       <String, List<Map<String, dynamic>>>{};
   int _idSequence = 0;
+  bool _disposed = false;
 
   static String storageKeyFor(String uid) =>
       '${storageKeyPrefix}_${uid.trim()}';
@@ -745,19 +765,37 @@ class MockFirestoreService extends EditablePathwayService {
   }
 
   @override
-  Stream<List<PersistedPathway>> watchPathways(String uid) async* {
+  Stream<List<PersistedPathway>> watchPathways(String uid) {
     final cleanUid = uid.trim();
     if (cleanUid.isEmpty) {
-      yield const <PersistedPathway>[];
-      return;
+      return Stream.value(const <PersistedPathway>[]);
     }
 
-    yield await fetchPathways(cleanUid);
-    final controller = _controllers.putIfAbsent(
-      cleanUid,
-      () => StreamController<List<PersistedPathway>>.broadcast(),
-    );
-    yield* controller.stream;
+    return Stream.multi((listener) async {
+      if (_disposed) {
+        listener.close();
+        return;
+      }
+      // Subscribe before reading so a write during startup wins over a stale read.
+      final controller = _controllers.putIfAbsent(
+        cleanUid,
+        () => StreamController<List<PersistedPathway>>.broadcast(),
+      );
+      var receivedUpdate = false;
+      final subscription = controller.stream.listen((items) {
+        receivedUpdate = true;
+        listener.add(items);
+      }, onDone: listener.close);
+      listener.onCancel = subscription.cancel;
+      bool needsInitial() =>
+          !receivedUpdate && !_disposed && listener.hasListener;
+      try {
+        final initial = await fetchPathways(cleanUid);
+        if (needsInitial()) listener.add(initial);
+      } catch (error, stack) {
+        if (needsInitial()) listener.addError(error, stack);
+      }
+    });
   }
 
   @override
@@ -841,6 +879,7 @@ class MockFirestoreService extends EditablePathwayService {
   }
 
   void dispose() {
+    _disposed = true;
     for (final controller in _controllers.values) {
       controller.close();
     }

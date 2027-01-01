@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -5,6 +7,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:bloompath/core/app_router.dart';
 import 'package:bloompath/core/app_theme.dart';
+import 'package:bloompath/core/utils/progress.dart';
+import 'package:bloompath/features/dashboard/daily_tasks.dart'
+    show todayFor, TaskState;
 import 'package:bloompath/features/explore/roadmap_preview_screen.dart';
 import 'package:bloompath/features/roadmap/roadmap_detail_screen.dart';
 import 'package:bloompath/features/roadmap/widgets/task_detail_sheet.dart';
@@ -19,6 +24,7 @@ import 'package:bloompath/providers/template_provider.dart';
 import 'package:bloompath/providers/theme_provider.dart';
 import 'package:bloompath/services/auth_service.dart';
 import 'package:bloompath/services/firestore_service.dart';
+import 'package:bloompath/widgets/task_card.dart';
 
 const _walk = Task(
   taskId: 'walk',
@@ -65,12 +71,14 @@ Future<ProviderContainer> _pumpPathways(
   double scale = 1,
   MockFirestoreService? service,
   String? initialTask,
+  Stream<AuthUser?>? auth,
+  bool onboarded = true,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   SharedPreferences.setMockInitialValues({
-    OnboardingCompleteNotifier.storageKey: true,
+    OnboardingCompleteNotifier.storageKey: onboarded,
   });
   final prefs = await SharedPreferences.getInstance();
   final container = ProviderContainer(
@@ -78,7 +86,7 @@ Future<ProviderContainer> _pumpPathways(
       sharedPreferencesProvider.overrideWithValue(prefs),
       curatedTemplatesProvider.overrideWith((ref) async => [_plan]),
       authStateProvider.overrideWith(
-        (ref) => Stream.value(const AuthUser(id: 'maya')),
+        (ref) => auth ?? Stream.value(const AuthUser(id: 'maya')),
       ),
       if (service != null) firestoreServiceProvider.overrideWithValue(service),
     ],
@@ -152,6 +160,14 @@ class _CompletedService extends MockFirestoreService {
 }
 
 class _FailingService extends MockFirestoreService {
+  bool offline = false;
+
+  @override
+  Future<List<PersistedPathway>> fetchPathways(String uid) async {
+    if (offline) throw Exception('Offline');
+    return super.fetchPathways(uid);
+  }
+
   @override
   Future<Task> editTask(
     String uid,
@@ -170,6 +186,183 @@ class _FailingService extends MockFirestoreService {
 }
 
 void main() {
+  test('only a finished plan or checklist reads 100%', () {
+    expect(progressPercent(0), '0%');
+    expect(progressPercent(2 / 3), '67%');
+    expect(progressPercent(199 / 200), '99%');
+    expect(progressPercent(1), '100%');
+  });
+
+  testWidgets('a linked task survives sign-in and onboarding once', (
+    tester,
+  ) async {
+    final auth = StreamController<AuthUser?>()..add(null);
+    addTearDown(auth.close);
+    final container = await _pumpPathways(
+      tester,
+      auth: auth.stream,
+      onboarded: false,
+      initialTask: 'loop',
+    );
+    final router = container.read(appRouterProvider);
+    expect(router.state.uri.path, '/auth');
+    auth.add(const AuthUser(id: 'maya'));
+    await tester.pumpAndSettle();
+    expect(router.state.uri.path, '/onboarding');
+    await container.read(onboardingCompleteProvider.notifier).complete();
+    await tester.pumpAndSettle();
+    expect(find.byType(TaskDetailSheet), findsOneWidget);
+    expect(router.state.uri.queryParameters['highlightTaskId'], 'loop');
+    await tester.back();
+    auth.add(null);
+    await tester.pumpAndSettle();
+    auth.add(const AuthUser(id: 'another'));
+    await tester.pumpAndSettle();
+    expect(router.state.uri.path, '/dashboard');
+    expect(find.byType(TaskDetailSheet), findsNothing);
+  });
+
+  testWidgets(
+    'Dashboard reflects saved task edits, pause and resume for duplicate IDs',
+    (tester) async {
+      final walk = _walk.copyWith(dayOfWeek: [], frequency: 'daily');
+      final container = await _pumpPathways(
+        tester,
+        size: const Size(360, 800),
+        plan: _plan.copyWith(
+          phases: [
+            _plan.phases.first.copyWith(
+              tasks: [
+                walk,
+                walk.copyWith(title: 'Back home'),
+              ],
+            ),
+          ],
+        ),
+      );
+      final id = container.read(roadmapProvider).activePathways.single.id;
+      await tester.tapAndSettle(find.byIcon(Icons.dashboard_outlined));
+      await tester.tapAndSettle(_key('task_card_toggle').first);
+      expect(find.text('50%'), findsOneWidget);
+      expect(
+        container.read(roadmapProvider).activeTasks.first.isCompleted,
+        isFalse,
+      );
+      await tester.tapAndSettle(find.text('View all'));
+      await tester.tapAndSettle(_key('view_plan_$id'));
+      await tester.tapAndSettle(_key('task_0_0'));
+      await tester.tapAndSettle(_key('task_skip'));
+      await tester.back();
+      await tester.tapAndSettle(_key('task_0_1'));
+      await tester.tapAndSettle(_key('task_complete'));
+      await tester.tapAndSettle(_key('task_reminder'));
+      await tester.tapAndSettle(find.byIcon(Icons.keyboard_outlined));
+      await tester.enterText(find.byType(TextField).last, '35');
+      await tester.tapAndSettle(find.text('OK'));
+      await tester.back();
+      expect(tester.progress, 0.5);
+      await tester.tapAndSettle(_key('pause_pathway_$id'));
+      await tester.back();
+      await tester.tapAndSettle(find.byIcon(Icons.dashboard_outlined));
+      expect(find.text('Your pathways are paused'), findsOneWidget);
+      expect(find.byType(TaskCard), findsNothing);
+      await tester.tapAndSettle(find.text('View paused pathways'));
+      await tester.tapAndSettle(_key('resume_pathway_$id'));
+      await container.read(roadmapProvider.notifier).refresh();
+      await tester.tapAndSettle(find.byIcon(Icons.dashboard_outlined));
+      expect(find.text('1/2 done'), findsOneWidget);
+      expect(find.text('100%'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('Back home'),
+        120,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      final cards = tester.widgetList<TaskCard>(find.byType(TaskCard)).toList();
+      expect(cards, hasLength(2));
+      expect(cards.first.isSkipped, isTrue);
+      expect(cards.last.isCompleted, isTrue);
+      expect(cards.last.reminderTime, '07:35');
+      final saved = container.read(roadmapProvider).activePathways.single;
+      final tomorrow = DateUtils.addDaysToDate(
+        saved.allTasks.first.skippedAt!.toLocal(),
+        1,
+      );
+      expect(
+        todayFor(saved, tomorrow, {}).map((t) => t.state),
+        everyElement(TaskState.pending),
+      );
+      await tester.scrollUntilVisible(
+        find.text('View all'),
+        -120,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tapAndSettle(find.text('View all'));
+      expect(_key('view_plan_$id'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    },
+  );
+
+  testWidgets(
+    'refresh failure keeps the cached plan visible with a working retry',
+    (tester) async {
+      final service = _FailingService();
+      addTearDown(service.dispose);
+      final container = await _pumpPathways(tester, service: service);
+      service.offline = true;
+      await container.read(roadmapProvider.notifier).refresh();
+      await tester.pumpAndSettle();
+      expect(find.text(_plan.title), findsOneWidget);
+      expect(find.text('Could not refresh pathways.'), findsOneWidget);
+      service.offline = false;
+      await tester.tapAndSettle(find.text('Retry'));
+      expect(find.text('Retry'), findsNothing);
+      expect(find.text(_plan.title), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'phase timing, milestone reward and full exercise details are visible',
+    (tester) async {
+      final exercise = _walk.copyWith(
+        sets: 2,
+        repetitions: 8,
+        holdDurationSeconds: 30,
+        restBetweenSets: '60 seconds',
+        mainVariation: 'Standing',
+        recommendedTime: '7:15 pm',
+      );
+      await _pumpPathways(
+        tester,
+        plan: _plan.copyWith(
+          milestones: [
+            _plan.milestones.first.copyWith(rewardBadge: 'First steps'),
+          ],
+          phases: [
+            _plan.phases.first.copyWith(weeks: '1-4', tasks: [exercise]),
+          ],
+        ),
+      );
+      await tester.tapAndSettle(find.text(_plan.title));
+      expect(find.textContaining('First steps'), findsOneWidget);
+      expect(find.text('Weeks 1-4 · 0 / 1'), findsOneWidget);
+      await tester.tapAndSettle(_key('task_0_0'));
+      expect(
+        find.text('2 sets · 8 reps · 30 sec hold · 60 seconds rest'),
+        findsOneWidget,
+      );
+      expect(find.text('Standing'), findsOneWidget);
+      await tester.tapAndSettle(_key('task_reminder'));
+      expect(
+        tester
+            .widget<TimePickerDialog>(find.byType(TimePickerDialog))
+            .initialTime,
+        const TimeOfDay(hour: 19, minute: 15),
+      );
+    },
+  );
+
   testWidgets('each status has an empty state and Active links to Explore', (
     tester,
   ) async {

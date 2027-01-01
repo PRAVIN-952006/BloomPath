@@ -14,6 +14,7 @@ class Task {
     this.equipmentNeeded = const <String>[],
     this.customReminderTime,
     this.completedAt,
+    this.skippedAt,
     this.isCompleted = false,
     this.isSkipped = false,
     this.safetyNote,
@@ -36,6 +37,7 @@ class Task {
   final List<String> equipmentNeeded;
   final String? customReminderTime;
   final DateTime? completedAt;
+  final DateTime? skippedAt;
   final bool isCompleted;
   final bool isSkipped;
   final String? safetyNote;
@@ -64,6 +66,7 @@ class Task {
       equipmentNeeded: _asStringList(rawEquipment),
       customReminderTime: _asNullableString(json['customReminderTime']),
       completedAt: completedAt,
+      skippedAt: _parseDateTime(json['skippedAt']),
       isCompleted: json['isCompleted'] as bool? ?? completedAt != null,
       isSkipped: json['isSkipped'] == true,
       safetyNote: _asNullableString(json['safetyNote'] ?? json['safetyNotes']),
@@ -89,6 +92,7 @@ class Task {
       'equipmentNeeded': List<String>.from(equipmentNeeded),
       if (customReminderTime != null) 'customReminderTime': customReminderTime,
       if (completedAt != null) 'completedAt': completedAt!.toIso8601String(),
+      if (skippedAt != null) 'skippedAt': skippedAt!.toIso8601String(),
       'isCompleted': isCompleted,
       if (isSkipped) 'isSkipped': true,
       if (safetyNote != null) 'safetyNote': safetyNote,
@@ -117,6 +121,8 @@ class Task {
     bool clearCustomReminderTime = false,
     DateTime? completedAt,
     bool clearCompletedAt = false,
+    DateTime? skippedAt,
+    bool clearSkippedAt = false,
     bool? isCompleted,
     bool? isSkipped,
     String? safetyNote,
@@ -145,6 +151,7 @@ class Task {
           ? null
           : (customReminderTime ?? this.customReminderTime),
       completedAt: clearCompletedAt ? null : (completedAt ?? this.completedAt),
+      skippedAt: clearSkippedAt ? null : (skippedAt ?? this.skippedAt),
       isCompleted: isCompleted ?? this.isCompleted,
       isSkipped: isSkipped ?? this.isSkipped,
       safetyNote: safetyNote ?? this.safetyNote,
@@ -172,6 +179,7 @@ class Task {
         listEquals(other.equipmentNeeded, equipmentNeeded) &&
         other.customReminderTime == customReminderTime &&
         other.completedAt == completedAt &&
+        other.skippedAt == skippedAt &&
         other.isCompleted == isCompleted &&
         other.isSkipped == isSkipped &&
         other.safetyNote == safetyNote &&
@@ -196,6 +204,7 @@ class Task {
     Object.hashAll(equipmentNeeded),
     customReminderTime,
     completedAt,
+    skippedAt,
     isCompleted,
     isSkipped,
     safetyNote,

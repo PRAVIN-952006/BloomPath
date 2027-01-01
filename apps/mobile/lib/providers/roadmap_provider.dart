@@ -30,12 +30,17 @@ class RoadmapState {
     this.isLoading = false,
     this.isMutating = false,
     this.errorMessage,
+    this.isMutationError = false,
   });
 
   final List<PersistedPathway> pathways;
   final bool isLoading;
   final bool isMutating;
   final String? errorMessage;
+  final bool isMutationError;
+
+  // The originating button or sheet already reports a failed write.
+  String? get loadError => isMutationError ? null : errorMessage;
 
   List<PersistedPathway> get activePathways =>
       List<PersistedPathway>.unmodifiable(
@@ -64,6 +69,12 @@ class RoadmapState {
   PersistedPathway? pathwayById(String id) =>
       pathways.where((pathway) => pathway.id == id).firstOrNull;
 
+  Task? taskAt(String pathwayId, int phaseIndex, int taskIndex) =>
+      pathwayById(pathwayId)?.roadmap.phases
+          .elementAtOrNull(phaseIndex)
+          ?.tasks
+          .elementAtOrNull(taskIndex);
+
   /// Returns all persisted tasks belonging to [pathwayId] in order.
   List<Task> tasksForPathway(String pathwayId) =>
       pathwayById(pathwayId)?.allTasks ?? const <Task>[];
@@ -73,6 +84,7 @@ class RoadmapState {
     bool? isLoading,
     bool? isMutating,
     String? errorMessage,
+    bool isMutationError = false,
     bool clearError = false,
   }) {
     return RoadmapState(
@@ -80,6 +92,9 @@ class RoadmapState {
       isLoading: isLoading ?? this.isLoading,
       isMutating: isMutating ?? this.isMutating,
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
+      isMutationError:
+          !clearError &&
+          (errorMessage == null ? this.isMutationError : isMutationError),
     );
   }
 }
@@ -271,6 +286,7 @@ class RoadmapNotifier extends Notifier<RoadmapState> {
         state = state.copyWith(
           isMutating: false,
           errorMessage: _friendlyError(error, fallback: fallback),
+          isMutationError: true,
         );
       }
       rethrow;

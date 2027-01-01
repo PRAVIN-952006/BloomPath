@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -15,8 +15,6 @@ import 'package:bloompath/providers/auth_provider.dart';
 import 'package:bloompath/providers/onboarding_provider.dart';
 import 'package:bloompath/services/auth_service.dart';
 import 'package:bloompath/widgets/app_shell.dart';
-
-final _rootNavigatorKey = GlobalKey<NavigatorState>();
 
 String? authRedirect(
   String location,
@@ -47,34 +45,40 @@ String? authRedirect(
 }
 
 final appRouterProvider = Provider<GoRouter>((ref) {
+  final rootNavigatorKey = GlobalKey<NavigatorState>();
   final refresh = ValueNotifier<int>(0);
   ref.onDispose(refresh.dispose);
 
   ref.listen(authStateProvider, (_, _) => refresh.value++);
   ref.listen(onboardingCompleteProvider, (_, _) => refresh.value++);
 
-  // Preserve a cold-start task link while the initial auth stream resolves.
+  // A cold link can pass through splash, sign-in and onboarding. Never carry
+  // the current user's open plan into another session on sign-out.
   Uri? pendingPathway;
+  bool signedIn = false;
   return GoRouter(
-    navigatorKey: _rootNavigatorKey,
+    navigatorKey: rootNavigatorKey,
     initialLocation: '/splash',
     refreshListenable: refresh,
     redirect: (context, state) {
       final authState = ref.read(authStateProvider);
       final onboardingComplete = ref.read(onboardingCompleteProvider);
-      if (authState.isLoading &&
-          state.matchedLocation.startsWith('/pathways/')) {
-        pendingPathway = state.uri;
-      }
       final redirect = authRedirect(
         state.matchedLocation,
         authState,
         onboardingComplete,
       );
-      if (!authState.isLoading && pendingPathway != null) {
+      final signingOut = signedIn && authState.valueOrNull == null;
+      signedIn = authState.valueOrNull != null;
+      if (signingOut) {
+        pendingPathway = null;
+      } else if (redirect != null &&
+          state.matchedLocation.startsWith('/pathways/')) {
+        pendingPathway = state.uri;
+      } else if (redirect == '/dashboard' && pendingPathway != null) {
         final pending = pendingPathway;
         pendingPathway = null;
-        if (redirect == '/dashboard') return pending.toString();
+        return pending.toString();
       }
       return redirect;
     },
@@ -116,7 +120,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
                 builder: (context, state) => const RoadmapScreen(),
                 routes: [
                   GoRoute(
-                    parentNavigatorKey: _rootNavigatorKey,
+                    parentNavigatorKey: rootNavigatorKey,
                     path: ':pathwayId',
                     builder: (context, state) {
                       final extra = state.extra;

@@ -16,9 +16,17 @@ extension TaskReminder on Task {
   }
 
   TimeOfDay get pickerTime {
-    final match = RegExp(r'^([01]?\d|2[0-3]):([0-5]\d)$').firstMatch(reminder);
+    final match = RegExp(
+      r'^([01]?\d|2[0-3]):([0-5]\d)\s*(AM|PM)?$',
+    ).firstMatch(reminder.toUpperCase());
     if (match == null) return TimeOfDay.now();
-    return TimeOfDay(hour: int.parse(match[1]!), minute: int.parse(match[2]!));
+    var hour = int.parse(match[1]!);
+    final period = match[3];
+    if (period != null) {
+      if (hour < 1 || hour > 12) return TimeOfDay.now();
+      hour = hour % 12 + (period == 'PM' ? 12 : 0);
+    }
+    return TimeOfDay(hour: hour, minute: int.parse(match[2]!));
   }
 }
 
@@ -113,10 +121,11 @@ class _TaskDetailSheetState extends ConsumerState<TaskDetailSheet> {
   Widget build(BuildContext context) {
     final state = ref.watch(roadmapProvider);
     final pathway = state.pathwayById(widget.pathwayId);
-    final task = pathway?.roadmap.phases
-        .elementAtOrNull(widget.phaseIndex)
-        ?.tasks
-        .elementAtOrNull(widget.taskIndex);
+    final task = state.taskAt(
+      widget.pathwayId,
+      widget.phaseIndex,
+      widget.taskIndex,
+    );
     if (pathway == null || task == null) {
       return const SafeArea(
         child: Padding(
@@ -292,6 +301,16 @@ class _Instructions extends StatelessWidget {
         frequency[0].toUpperCase() + frequency.substring(1),
       if (days.isNotEmpty) days.join(', '),
     ];
+    final exercise = [
+      if (task.sets case final count? when count > 0)
+        count == 1 ? '1 set' : '$count sets',
+      if (task.repetitions case final count? when count > 0)
+        count == 1 ? '1 rep' : '$count reps',
+      if (task.holdDurationSeconds case final seconds? when seconds > 0)
+        '$seconds sec hold',
+      if (task.restBetweenSets?.trim() case final rest? when rest.isNotEmpty)
+        '$rest rest',
+    ];
     final safety = task.safetyNote?.trim() ?? '';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -325,6 +344,10 @@ class _Instructions extends StatelessWidget {
         if (task.description.trim().isNotEmpty) ...[
           const SizedBox(height: AppSpacing.md),
           Text(task.description.trim(), style: text.bodyLarge),
+        ],
+        if (exercise.isNotEmpty) ...[
+          const SizedBox(height: AppSpacing.sm),
+          Text(exercise.join(' · '), style: text.titleSmall),
         ],
         if (equipment.isNotEmpty) ...[
           const SizedBox(height: AppSpacing.md),
@@ -368,7 +391,7 @@ class _Instructions extends StatelessWidget {
                   Icons.health_and_safety_outlined,
                   semanticLabel: 'Safety note',
                   size: 20,
-                  color: dark ? AppColors.warningDark : AppColors.warning,
+                  color: dark ? AppColors.warningDark : const Color(0xFF92400E),
                 ),
                 const SizedBox(width: AppSpacing.sm),
                 Expanded(child: Text(safety, style: text.bodyMedium)),
@@ -377,6 +400,7 @@ class _Instructions extends StatelessWidget {
           ),
         ],
         for (final (label, tip) in [
+          ('Main variation', task.mainVariation?.trim() ?? ''),
           ('Easier variation', task.easierVariation?.trim() ?? ''),
           ('Progression tip', task.progressionTip?.trim() ?? ''),
         ])

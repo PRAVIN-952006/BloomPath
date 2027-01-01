@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'package:bloompath/core/constants/app_spacing.dart';
 import 'package:bloompath/features/roadmap/widgets/task_detail_sheet.dart';
+import 'package:bloompath/models/phase.dart';
 import 'package:bloompath/models/task.dart';
 import 'package:bloompath/services/firestore_service.dart';
 
@@ -58,6 +59,19 @@ class _PhaseTimelineState extends State<PhaseTimeline> {
     );
   }
 
+  String _phaseSummary(Phase phase) {
+    final weeks = phase.weeks?.trim() ?? '';
+    final duration = phase.durationWeeks;
+    final done = phase.tasks.where((task) => task.isCompleted).length;
+    return [
+      if (weeks.isNotEmpty)
+        int.tryParse(weeks) == null ? 'Weeks $weeks' : 'Week $weeks'
+      else if (duration != null && duration > 0)
+        duration == 1 ? '1 week' : '$duration weeks',
+      '$done / ${phase.tasks.length}',
+    ].join(' · ');
+  }
+
   @override
   Widget build(BuildContext context) {
     final phases = widget.pathway.roadmap.phases;
@@ -89,7 +103,7 @@ class _PhaseTimelineState extends State<PhaseTimeline> {
                 ),
                 title: Text(phase.title, style: theme.textTheme.titleMedium),
                 subtitle: Text(
-                  '${phase.tasks.where((t) => t.isCompleted).length} / ${phase.tasks.length}',
+                  _phaseSummary(phase),
                   style: theme.textTheme.labelMedium?.copyWith(
                     color: colors.onSurfaceVariant,
                   ),
@@ -153,6 +167,9 @@ class _TaskRow extends StatelessWidget {
         ? (Icons.fast_forward_rounded, 'Skipped')
         : (Icons.radio_button_unchecked_rounded, 'Pending');
     final reminder = task.reminder;
+    final detailColor = highlighted
+        ? colors.onPrimaryContainer
+        : colors.onSurfaceVariant;
     return Material(
       color: highlighted ? colors.primaryContainer : Colors.transparent,
       child: InkWell(
@@ -182,9 +199,7 @@ class _TaskRow extends StatelessWidget {
                       icon,
                       size: 22,
                       semanticLabel: label,
-                      color: task.isSkipped
-                          ? colors.onSurfaceVariant
-                          : colors.primary,
+                      color: task.isSkipped ? detailColor : colors.primary,
                     ),
                   ),
                   const SizedBox(width: AppSpacing.md),
@@ -202,23 +217,26 @@ class _TaskRow extends StatelessWidget {
                               _Meta(
                                 Icons.schedule_rounded,
                                 '${task.durationMinutes} min',
+                                detailColor,
                               ),
                             if (reminder.isNotEmpty)
-                              _Meta(Icons.notifications_none_rounded, reminder),
+                              _Meta(
+                                Icons.notifications_none_rounded,
+                                reminder,
+                                detailColor,
+                              ),
                             if (task.isSkipped)
-                              const _Meta(
+                              _Meta(
                                 Icons.fast_forward_rounded,
                                 'Skipped',
+                                detailColor,
                               ),
                           ],
                         ),
                       ],
                     ),
                   ),
-                  Icon(
-                    Icons.chevron_right_rounded,
-                    color: colors.onSurfaceVariant,
-                  ),
+                  Icon(Icons.chevron_right_rounded, color: detailColor),
                 ],
               ),
             ),
@@ -230,14 +248,14 @@ class _TaskRow extends StatelessWidget {
 }
 
 class _Meta extends StatelessWidget {
-  const _Meta(this.icon, this.label);
+  const _Meta(this.icon, this.label, this.color);
   final IconData icon;
   final String label;
+  final Color color;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final color = theme.colorScheme.onSurfaceVariant;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [

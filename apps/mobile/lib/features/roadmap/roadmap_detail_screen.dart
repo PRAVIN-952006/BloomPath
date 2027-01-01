@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:bloompath/core/constants/app_colors.dart';
 import 'package:bloompath/core/constants/app_spacing.dart';
+import 'package:bloompath/core/utils/progress.dart';
 import 'package:bloompath/features/explore/roadmap_preview_screen.dart';
 import 'package:bloompath/features/roadmap/widgets/pathway_controls.dart';
 import 'package:bloompath/features/roadmap/widgets/phase_timeline.dart';
@@ -39,7 +40,7 @@ class RoadmapDetailScreen extends ConsumerWidget {
                       : Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Text(state.errorMessage ?? 'Pathway unavailable.'),
+                            Text(state.loadError ?? 'Pathway unavailable.'),
                             TextButton(
                               onPressed: ref
                                   .read(roadmapProvider.notifier)
@@ -92,7 +93,8 @@ class _Overview extends StatelessWidget {
     final theme = Theme.of(context);
     final text = theme.textTheme;
     final dark = theme.brightness == Brightness.dark;
-    final percent = '${(pathway.progress * 100).round()}%';
+    final progress = pathway.progress;
+    final percent = progressPercent(progress);
     return Container(
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(AppSpacing.radiusLg),
@@ -119,8 +121,9 @@ class _Overview extends StatelessWidget {
                   children: [
                     CircularProgressIndicator(
                       key: const Key('pathway_progress'),
-                      value: pathway.progress,
+                      value: progress,
                       semanticsLabel: 'Pathway progress',
+                      semanticsValue: percent,
                       strokeWidth: 7,
                       strokeCap: StrokeCap.round,
                       backgroundColor: AppColors.cream.withValues(alpha: 0.18),
@@ -211,7 +214,7 @@ class _SafetyNotes extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final dark = theme.brightness == Brightness.dark;
-    final accent = dark ? AppColors.warningDark : AppColors.warning;
+    final accent = dark ? AppColors.warningDark : const Color(0xFF92400E);
     return Card(
       color: dark
           ? AppColors.warningContainerDark
@@ -305,6 +308,13 @@ class _Milestones extends StatelessWidget {
                             milestone.goal!.trim(),
                             style: theme.textTheme.bodySmall?.copyWith(
                               color: colors.onSurfaceVariant,
+                            ),
+                          ),
+                        if (milestone.rewardBadge.trim().isNotEmpty)
+                          Text(
+                            'Badge · ${milestone.rewardBadge.trim()}',
+                            style: theme.textTheme.labelMedium?.copyWith(
+                              color: colors.primary,
                             ),
                           ),
                       ],

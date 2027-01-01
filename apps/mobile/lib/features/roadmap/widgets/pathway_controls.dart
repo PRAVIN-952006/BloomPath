@@ -68,10 +68,12 @@ class PathwayPauseButton extends ConsumerWidget {
           horizontal: onDark ? AppSpacing.md : AppSpacing.sm,
         ),
       ),
-      icon: Icon(
-        paused ? Icons.play_arrow_rounded : Icons.pause_rounded,
-        size: 20,
-      ),
+      icon: onDark || MediaQuery.textScalerOf(context).scale(14) <= 16
+          ? Icon(
+              paused ? Icons.play_arrow_rounded : Icons.pause_rounded,
+              size: 20,
+            )
+          : null,
       label: Text(paused ? 'Resume' : 'Pause'),
       onPressed: busy
           ? null
