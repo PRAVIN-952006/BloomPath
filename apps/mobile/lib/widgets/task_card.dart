@@ -11,6 +11,7 @@ class TaskCard extends StatelessWidget {
     required this.isCompleted,
     required this.isSkipped,
     this.onToggle,
+    this.actions,
   });
 
   final String title;
@@ -20,6 +21,7 @@ class TaskCard extends StatelessWidget {
   final bool isCompleted;
   final bool isSkipped;
   final VoidCallback? onToggle;
+  final Widget? actions;
 
   @override
   Widget build(BuildContext context) {
@@ -88,7 +90,7 @@ class TaskCard extends StatelessWidget {
         ),
         clipBehavior: Clip.antiAlias,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+          padding: EdgeInsets.fromLTRB(12, actions == null ? 12 : 4, 12, 12),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -105,7 +107,9 @@ class TaskCard extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                      crossAxisAlignment: actions == null
+                          ? CrossAxisAlignment.start
+                          : CrossAxisAlignment.center,
                       children: [
                         Expanded(
                           child: Text(
@@ -122,7 +126,9 @@ class TaskCard extends StatelessWidget {
                             ),
                           ),
                         ),
-                        if (showCompleted || showSkipped) ...[
+                        if (actions != null)
+                          actions!
+                        else if (showCompleted || showSkipped) ...[
                           const SizedBox(width: 8),
                           _StatusBadge(
                             label: statusLabel,
@@ -132,12 +138,18 @@ class TaskCard extends StatelessWidget {
                         ],
                       ],
                     ),
-                    const SizedBox(height: 8),
+                    if (actions == null) const SizedBox(height: 8),
                     Wrap(
                       spacing: 8,
                       runSpacing: 6,
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
+                        if (actions != null && (showCompleted || showSkipped))
+                          _StatusBadge(
+                            label: statusLabel,
+                            isCompleted: showCompleted,
+                            isDark: isDark,
+                          ),
                         Container(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 10,
@@ -312,13 +324,15 @@ class _MetaItem extends StatelessWidget {
       children: [
         Icon(icon, size: 14, color: color),
         const SizedBox(width: 4),
-        Text(
-          text,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-            color: color,
-            fontWeight: FontWeight.w500,
+        Flexible(
+          child: Text(
+            text,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: color,
+              fontWeight: FontWeight.w500,
+            ),
           ),
         ),
       ],
